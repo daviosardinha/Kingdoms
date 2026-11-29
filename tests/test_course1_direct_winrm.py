@@ -393,6 +393,52 @@ class NorthDirectRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(self.session.setup_scripts, [])
 
+    def test_cleanup_reauthenticates_without_replaying_completed_execution(self):
+        self.session.cleanup_failures_remaining = 1
+        fresh = FakeWinRMSession()
+        reconnect = Mock(return_value=fresh)
+        with patch.object(direct.time, "sleep"):
+            direct._execute_source(
+                self.session, direct.ROOT / "vagrant/ConfigureRemotingForAnsible.ps1",
+                reconnect=reconnect,
+            )
+        reconnect.assert_called_once_with()
+        self.assertEqual(len(self.session.setup_scripts), 1)
+        self.assertEqual(fresh.setup_scripts, [])
+        self.assertTrue(fresh.stage_removed)
+        self.assertEqual(len(fresh.commands), 1)
+        self.assertEqual(
+            next(c for c in self.session.commands if "NORTH_STAGE_REMOVED" in c),
+            fresh.commands[0],
+        )
+
+    def test_cleanup_reauthentication_identity_mismatch_fails_closed(self):
+        self.session.cleanup_failures_remaining = 1
+        reconnect = Mock(side_effect=direct.NorthGuestIdentityMismatch("foreign"))
+        with patch.object(direct.time, "sleep"):
+            with self.assertRaises(direct.NorthGuestIdentityMismatch):
+                direct._execute_source(
+                    self.session, direct.ROOT / "vagrant/ConfigureRemotingForAnsible.ps1",
+                    reconnect=reconnect,
+                )
+        reconnect.assert_called_once_with()
+        self.assertEqual(len(self.session.setup_scripts), 1)
+
+    def test_ambiguous_execution_not_replayed_even_if_reconnect_cleans(self):
+        self.session.fail_execution_transport = True
+        self.session.cleanup_failures_remaining = 1
+        fresh = FakeWinRMSession()
+        with patch.object(direct.time, "sleep"):
+            with self.assertRaisesRegex(direct.NorthGuestRecoveryBlocked,
+                                        "Authenticated direct WinRM operation unavailable"):
+                direct._execute_source(
+                    self.session, direct.ROOT / "vagrant/ConfigureRemotingForAnsible.ps1",
+                    reconnect=Mock(return_value=fresh),
+                )
+        self.assertEqual(sum("NORTH_STAGE_BEGIN" in c for c in self.session.commands), 1)
+        self.assertTrue(fresh.stage_removed)
+        self.assertEqual(fresh.setup_scripts, [])
+
     def test_wrong_source_path_refused_before_winrm(self):
         with self.assertRaisesRegex(
             direct.NorthGuestRecoveryBlocked, "Unexpected Vagrant provisioning script"
