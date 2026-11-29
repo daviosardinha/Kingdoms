@@ -110,6 +110,16 @@ class NorthRuntimeProviderDispatchTests(unittest.TestCase):
             ["bash", "/repo/scripts/validate-network-segmentation.sh"],
         )
 
+    def test_install_attempt_is_explicit_and_north_only(self):
+        p = self.provider("NORTH")
+        self.assertTrue(self.method(p, install_attempt="attempt"))
+        self.assertEqual(self.subprocess.run.call_args.args[0],
+                         ["bash", "/repo/scripts/validate-north-runtime.sh",
+                          "--install-attempt", "attempt"])
+        self.subprocess.reset_mock()
+        self.assertFalse(self.method(self.provider("GOAD"), install_attempt="attempt"))
+        self.subprocess.run.assert_not_called()
+
     def test_validator_fails_closed(self):
         self.subprocess.run.return_value.returncode = 1
         self.assertFalse(self.method(self.provider("NORTH")))

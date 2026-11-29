@@ -137,6 +137,7 @@ class AnsibleProfileTests(unittest.TestCase):
         self.ansible.provider = SimpleNamespace(
             _kingdoms_install_profile=profile,
             _save_install_profile=lambda: save_install_profile(profile, Mock()),
+            validate_runtime=Mock(return_value=True),
         )
         self.ansible.command = SimpleNamespace(run_ansible=Mock(return_value=True))
         self.ansible.get_inventory = Mock(return_value=['inventory'])
@@ -153,6 +154,23 @@ class AnsibleProfileTests(unittest.TestCase):
         self.ansible._prepare_provider_provisioning.assert_called_once_with()
         self.ansible._finalize_provider_provisioning.assert_called_once_with()
         self.ansible.command.run_ansible.assert_called_once()
+        self.ansible.provider.validate_runtime.assert_called_once_with(
+            install_attempt=self.profile['attempt_id'])
+        self.assertEqual(self.profile['ansible_phases'][-1]['label'],
+                         'Post-isolation runtime acceptance')
+
+    def test_north_post_isolation_failure_cannot_complete_install(self):
+        self.ansible.lab_name = 'NORTH'
+        self.ansible.provider.validate_runtime.return_value = False
+        self.assertFalse(self.ansible.run())
+        self.assertEqual(self.profile['status'], 'failed')
+        self.assertEqual(self.profile['ansible_phases'][-1]['outcome'], 'failed')
+
+    def test_north_missing_receipt_cannot_run_pending_acceptance(self):
+        self.ansible.lab_name = 'NORTH'
+        self.ansible.provider._save_install_profile = Mock(return_value=False)
+        self.assertFalse(self.ansible.run())
+        self.ansible.provider.validate_runtime.assert_not_called()
 
     def test_north_failed_or_finished_provider_profile_is_not_bootstrap(self):
         self.ansible.lab_name = 'NORTH'
