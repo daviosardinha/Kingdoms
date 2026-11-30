@@ -108,7 +108,7 @@ def evaluate_dc_time(machine, status):
               f"|phase_s={phase:.6f}|sync_age_s={age:.3f}|poll_s={poll}")
     if machine == "GOAD-DC02":
         detail += f"|source_flags={flags}"
-    if leap != 0 or not 1 <= stratum <= 15 or state != 2 or error != 0:
+    if leap != 0 or not 1 <= stratum <= 15 or state not in (1, 2) or error != 0:
         return pending("clock_not_synchronized|" + detail)
     # Two current poll intervals is an explicit lab freshness criterion,
     # allowing one missed poll; it is not a Windows protocol requirement.
@@ -121,4 +121,15 @@ def evaluate_dc_time(machine, status):
         return pending("domain_time_not_signature_authenticated|" + detail)
     if not 0 <= dispersion < 16:
         return pending("dispersion_saturated|" + detail)
-    return DcTimeReadiness(True, detail)
+    # HOLD is active phase correction (MS-W32T section 2.2.7), not
+    # oscillator holdover. The cold-start trace on 2026-11-30 shows healthy
+    # fresh samples and 23.558 ms residual phase while still in HOLD.
+    # Require tighter phase and sample freshness in HOLD; these are NORTH
+    # engineering acceptance limits, not vendor-mandated NTP limits.
+    if state == 1:
+        if abs(phase) > 0.1:
+            return pending("hold_phase_not_converged|" + detail)
+        if age > poll:
+            return pending("hold_sample_not_recent|" + detail)
+        return DcTimeReadiness(True, "acceptance=hold_converging|" + detail)
+    return DcTimeReadiness(True, "acceptance=sync|" + detail)

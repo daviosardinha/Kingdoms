@@ -96,6 +96,19 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
             self.assertIn("/query /status /verbose", scripts[0])
             self.assertNotIn("/resync", scripts[0])
 
+    def test_north_dc_hold_converges_without_clock_mutation(self):
+        from test_north_dc_time_readiness import HEALTHY
+        for machine, peer in (("GOAD-DC02", "kingslanding.sevenkingdoms.local"),
+                              ("GOAD-DC01", "10.4.20.1,0x8")):
+            status = HEALTHY.replace("kingslanding.sevenkingdoms.local", peer).replace("2 (Sync)", "1 (Hold)")
+            pending = status.replace("0.0980832", "-0.285458")
+            ok, scripts = self.run_probe([reply(pending), reply(status)], "NORTH", machine)
+            self.assertTrue(ok)
+            self.assertEqual(len(scripts), 2)
+            for script in scripts:
+                self.assertNotIn("/resync", script)
+                self.assertNotIn("Restart-Service", script)
+
     def test_north_dc_marker_alone_is_not_time_readiness(self):
         ok, scripts = self.run_probe([READY]*4, "NORTH", "GOAD-DC02", timeout=20)
         self.assertFalse(ok)

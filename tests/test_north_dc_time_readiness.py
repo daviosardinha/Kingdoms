@@ -53,13 +53,52 @@ class DcTimeReadinessTests(unittest.TestCase):
         for old, new in (("0(no warning)", "3(not synchronized)"),
                          ("Stratum: 5", "Stratum: 0"),
                          ("Stratum: 5", "Stratum: 16"),
-                         ("2 (Sync)", "1 (Hold)"),
                          ("2 (Sync)", "3 (Spike)"),
                          ("Last Sync Error: 0", "Last Sync Error: 1")):
             with self.subTest(new=new):
                 result = self.child(HEALTHY.replace(old, new))
                 self.assertFalse(result.ready)
                 self.assertIn("clock_not_synchronized", result.detail)
+
+    def test_observed_root_hold_at_timeout_is_ready(self):
+        status = (HEALTHY.replace("kingslanding.sevenkingdoms.local", "10.4.20.1,0x8")
+                  .replace("Stratum: 5", "Stratum: 4")
+                  .replace("2 (Sync)", "1 (Hold)")
+                  .replace("0.1706147", "0.322906")
+                  .replace("0.0980832", "-0.023558")
+                  .replace("71.4939711", "67.983")
+                  .replace("8 (256s)", "7 (128s)"))
+        result = evaluate_dc_time("GOAD-DC01", status)
+        self.assertTrue(result.ready, result.detail)
+        self.assertIn("acceptance=hold_converging", result.detail)
+
+    def test_hold_phase_limit_is_symmetric(self):
+        status = HEALTHY.replace("2 (Sync)", "1 (Hold)")
+        for phase in ("0.1", "-0.1", "0.0"):
+            self.assertTrue(self.child(status.replace("0.0980832", phase)).ready)
+        for phase in ("0.100001", "-0.100001", "-0.285458"):
+            result = self.child(status.replace("0.0980832", phase))
+            self.assertFalse(result.ready)
+            self.assertIn("hold_phase_not_converged", result.detail)
+
+    def test_hold_requires_sample_within_one_poll(self):
+        status = HEALTHY.replace("2 (Sync)", "1 (Hold)")
+        self.assertTrue(self.child(status.replace("71.4939711", "256")).ready)
+        result = self.child(status.replace("71.4939711", "257"))
+        self.assertFalse(result.ready)
+        self.assertIn("hold_sample_not_recent", result.detail)
+
+    def test_hold_never_bypasses_common_time_contract(self):
+        status = HEALTHY.replace("2 (Sync)", "1 (Hold)")
+        for old, new in (("0.1706147", "16.000000"),
+                         ("0(no warning)", "3(not synchronized)"),
+                         ("Stratum: 5", "Stratum: 0"),
+                         ("Last Sync Error: 0", "Last Sync Error: 1"),
+                         ("8 (SignatureAuthenticated )", "0 (None)"),
+                         ("kingslanding.sevenkingdoms.local", "Local CMOS Clock"),
+                         ("71.4939711", "-1")):
+            with self.subTest(new=new):
+                self.assertFalse(self.child(status.replace(old, new)).ready)
 
     def test_sample_freshness_relative_to_current_poll(self):
         self.assertTrue(self.child(HEALTHY.replace("71.4939711", "512")).ready)
