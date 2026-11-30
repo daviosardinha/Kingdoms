@@ -1448,92 +1448,153 @@ Write-Output 'GOAD_VMTOOLS_RESTARTED'
         return True
 
     def _cleanup_failed_north_start(self):
-        """Close the installed NORTH management plane without probing guest AD.
+        """Close independently authorized isolation paths after failed start.
 
-        Called only after an unsuccessful start or exercise restoration. Do
-        not power on missing guests, reconnect NAT, repair AD, or declare the
-        instance ready. Persistent NIC drift is reported, not silently edited.
+        Full host ownership still gates router changes and successful
+        acceptance. The route controller independently proves its own route
+        ownership. Local NIC disconnects require exact registered VMX identity,
+        live VMware inventory and the original NORTH NIC contract. No guest
+        readiness probes, power-on, persistent VMX writes or NAT reconnects.
         """
-        if self.lab_name != 'NORTH' or self._course1_unwired():
+        from pathlib import Path
+        from goad.course1_direct_winrm import EXPECTED, _vmx_properties
+        from goad.kingdoms_topology import load_course1_topology
+
+        if self.lab_name != 'NORTH':
             return False
-        if not self._require_cached_sudo():
+        path = getattr(self, 'path', None)
+        if not path:
+            return False
+        provider = Path(os.path.abspath(str(path)))
+        try:
+            if (not provider.is_dir() or provider.resolve(strict=True) != provider
+                    or provider.name != 'provider'
+                    or not re.fullmatch(r'[a-f0-9]{6}-north-vmware', provider.parent.name)):
+                Log.error('NORTH: failed-start cleanup requires exact original provider')
+                return False
+        except (OSError, ValueError, RuntimeError) as exc:
+            Log.error(f'NORTH: cannot identify cleanup provider: {exc}')
             return False
 
         Log.info('NORTH: restoring isolation after failed start (no readiness probes)')
         ok = True
-
-        # Remove the owned protected route independently of router availability.
-        route_script = self._script('provisioning-routes.sh')
+        sudo_ready = False
+        host_verified = False
         try:
-            if not route_script:
-                ok = False
-            else:
+            sudo_ready = self._require_cached_sudo()
+            if sudo_ready:
+                host_verified = not self._course1_unwired()
+        except Exception as exc:
+            Log.error(f'NORTH: host cleanup attestation unavailable: {exc}')
+        if not host_verified:
+            ok = False
+            Log.error('NORTH: full host ownership/live state not verified; router changes blocked')
+
+        # The route controller checks its own exact provider-bound ownership
+        # record and kernel route. Never issue an unscoped ip route deletion.
+        if sudo_ready:
+            try:
+                route_script = self._script('provisioning-routes.sh')
+                if not route_script:
+                    raise RuntimeError('Owned route controller unavailable')
                 result = subprocess.run(
                     ['sudo', '-n', 'bash', route_script, '--north', 'disable',
-                     '--provider-dir', os.path.realpath(str(self.path))],
+                     '--provider-dir', str(provider)],
                     check=False, timeout=45,
                 )
                 if result.returncode != 0:
-                    ok = False
-                    Log.error('NORTH: failed to remove owned provisioning route')
-        except (OSError, subprocess.TimeoutExpired) as exc:
+                    raise RuntimeError('Owned route removal not confirmed')
+            except Exception as exc:
+                ok = False
+                Log.error(f'NORTH: owned route cleanup failed: {exc}')
+        else:
             ok = False
-            Log.error(f'NORTH: owned route cleanup failed: {exc}')
+            Log.error('NORTH: route cleanup blocked by unavailable sudo credentials')
 
-        running = self._running_instance_vms()
-        if running is None:
-            Log.error('NORTH: running VM inventory unavailable; isolation not proven')
+        # Query raw inventory once. A missing/unreadable registration for one
+        # guest must not prevent inspection of the other local guests.
+        try:
+            result = subprocess.run(
+                ['vmrun', '-T', 'ws', 'list'], check=False,
+                capture_output=True, text=True, timeout=15,
+            )
+            lines = result.stdout.splitlines()
+            header = re.fullmatch(r'Total running VMs: (\d+)', lines[0]) if lines else None
+            paths = [line.strip() for line in lines[1:] if line.strip()]
+            if (result.returncode != 0 or not header
+                    or int(header[1]) != len(paths) or len(set(paths)) != len(paths)
+                    or any(not os.path.isabs(item) for item in paths)):
+                raise RuntimeError('Untrusted VMware running inventory')
+            running = set(paths)
+        except Exception as exc:
+            Log.error(f'NORTH: running VM inventory unavailable; isolation not proven: {exc}')
             return False
 
-        if 'GOAD-ROUTER' in running:
-            if not self._apply_router_policy('exercise'):
-                ok = False
-        else:
-            # An offline router cannot be queried or have its persisted
-            # forwarding policy verified. Do not boot it just to clean up.
-            ok = False
-            Log.error('NORTH: router is offline; exercise policy not verified')
+        def registered_vmx(machine):
+            root = provider / '.vagrant' / 'machines' / machine / 'vmware_desktop'
+            ident = root / 'id'
+            if (not ident.is_file() or ident.resolve(strict=True) != ident):
+                raise RuntimeError('Original Vagrant registration unavailable or linked')
+            vmx = Path(ident.read_text(encoding='utf-8').strip())
+            if (not vmx.is_absolute() or not vmx.is_file()
+                    or vmx.resolve(strict=True) != vmx
+                    or vmx.parent.parent != root or vmx.suffix.lower() != '.vmx'):
+                raise RuntimeError('Original VMX identity not verified')
+            return vmx
 
-        for machine in self.goad_nomad_windows:
-            vmx = self._vmx_path(machine)
-            expected = os.path.realpath(os.path.join(
-                str(self.path), '.vagrant', 'machines', machine, 'vmware_desktop'
-            ))
-            if (not vmx or not os.path.isfile(vmx)
-                    or not os.path.realpath(vmx).startswith(expected + os.sep)
-                    or not vmx.lower().endswith('.vmx')):
-                ok = False
-                Log.error(f'NORTH: refusing cleanup of unverified VMX for {machine}')
-                continue
+        # Remote router mutation is not authorized by a local VMX alone.
+        if host_verified:
             try:
-                with open(vmx, encoding='utf-8') as handle:
-                    text = handle.read()
-                states = re.findall(
-                    r'^\s*ethernet0\.startConnected\s*=\s*"([^"]+)"\s*$',
-                    text, re.IGNORECASE | re.MULTILINE,
-                )
-                if len(states) != 1 or states[0].upper() != 'FALSE':
+                router_vmx = registered_vmx('GOAD-ROUTER')
+                if str(router_vmx) not in running:
+                    raise RuntimeError('Router is offline; policy not verified')
+                if not self._apply_router_policy('exercise'):
+                    raise RuntimeError('Exercise router policy not confirmed')
+            except Exception as exc:
+                ok = False
+                Log.error(f'NORTH: router cleanup incomplete: {exc}')
+
+        try:
+            layout = load_course1_topology()
+        except Exception as exc:
+            Log.error(f'NORTH: cannot establish original NIC contract: {exc}')
+            return False
+
+        # No privileged operation or guest connection is needed to disconnect
+        # an exact local VMware NIC. Recheck each registration independently.
+        for machine, mac in EXPECTED.items():
+            try:
+                vmx = registered_vmx(machine)
+                values = _vmx_properties(vmx)
+                expected = {
+                    'ethernet0.connectiontype': 'nat',
+                    'ethernet0.present': 'true',
+                    'ethernet1.connectiontype': 'custom',
+                    'ethernet1.present': 'true',
+                    'ethernet1.vnet': layout['windows'][machine]['vmnet'].lower(),
+                    'ethernet1.address': mac.lower(),
+                }
+                if any(values.get(key) != value for key, value in expected.items()):
+                    raise RuntimeError('Original NORTH NIC contract not verified')
+                if values.get('ethernet0.startconnected') != 'false':
                     ok = False
                     Log.error(f'NORTH: persistent NAT isolation not proven for {machine}')
-            except (OSError, UnicodeError) as exc:
-                ok = False
-                Log.error(f'NORTH: cannot inspect persistent NAT for {machine}: {exc}')
-
-            if machine not in running:
-                Log.info(f'NORTH: {machine} powered off; skipping runtime NIC operation')
-                continue
-            try:
+                if str(vmx) not in running:
+                    Log.info(f'NORTH: {machine} powered off; skipping runtime NIC operation')
+                    continue
+                # Check that registration still points to this exact VMX.
+                if registered_vmx(machine) != vmx:
+                    raise RuntimeError('VMX registration changed during cleanup')
                 result = subprocess.run(
-                    ['vmrun', '-T', 'ws', 'disconnectNamedDevice', vmx, 'ethernet0'],
+                    ['vmrun', '-T', 'ws', 'disconnectNamedDevice', str(vmx), 'ethernet0'],
                     check=False, capture_output=True, text=True, timeout=30,
                 )
                 if result.returncode != 0:
-                    ok = False
-                    Log.error(f'NORTH: {machine} NAT disconnect not confirmed: '
-                              + (result.stderr.strip() or result.stdout.strip()))
-            except (OSError, subprocess.TimeoutExpired) as exc:
+                    raise RuntimeError('Runtime NAT disconnect not confirmed: '
+                                       + (result.stderr.strip() or result.stdout.strip()))
+            except Exception as exc:
                 ok = False
-                Log.error(f'NORTH: {machine} NAT disconnect failed: {exc}')
+                Log.error(f'NORTH: {machine} local isolation cleanup incomplete: {exc}')
 
         if ok:
             Log.success('NORTH: failed-start isolation cleanup completed; lab readiness NOT proven')
