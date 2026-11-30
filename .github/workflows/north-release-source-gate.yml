@@ -33,6 +33,7 @@ on:
     branches:
       - main
       - fix/north-guarded-offline-release
+      - fix/north-time-hierarchy-convergence
 
 permissions:
   contents: read

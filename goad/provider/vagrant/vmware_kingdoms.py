@@ -2324,6 +2324,9 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         if vm_name == 'GOAD-ROUTER':
             return True
 
+        if self.lab_name == 'NORTH' and not self._wait_north_router_time_ready():
+            return False
+
         # Explicit dependency closure for cold starts. DC02 depends on the
         # forest-root PDC for time; NORTH members depend on DC02; SRV03 depends
         # on the ESSOS DC. A single-guest start includes the same prerequisites.
@@ -2432,6 +2435,55 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             'order over local management; no NAT communicator used'
         )
         return True
+
+    def _wait_north_router_time_ready(self, timeout=120):
+        """Prove the installed router's existing NTP contract before Windows boot.
+
+        Reuse the fresh provisioner's one-second remaining-correction bound;
+        this is not a new root-dispersion threshold. No clock steps, resync,
+        service restart, network change or fallback time source.
+        """
+        ssh = self._script('router-ssh.sh')
+        if not ssh:
+            Log.error('NORTH: router time readiness controller unavailable')
+            return False
+        command = (
+            'sudo -n systemctl is-active --quiet chrony && '
+            'sudo -n env LC_ALL=C chronyc waitsync 1 1 0 1 && '
+            'tracking="$(sudo -n env LC_ALL=C chronyc tracking)" && '
+            'printf "%s\\n" "$tracking" && '
+            'printf "%s\\n" "$tracking" | '
+            'grep -Eq "^Leap status[[:space:]]*:[[:space:]]*Normal[[:space:]]*$" && '
+            'ss -lun | grep -Eq "10\\.4\\.20\\.1:123[[:space:]]"'
+        )
+        Log.info('NORTH: waiting for router chrony synchronization and PDC NTP listener')
+        deadline = time.monotonic() + timeout
+        last_error = 'no successful time authority probe'
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                result = subprocess.run(
+                    ['bash', ssh, command], env=self._provider_env(),
+                    check=False, capture_output=True, text=True,
+                    timeout=min(15, remaining),
+                )
+                if result.returncode == 0:
+                    Log.success('NORTH_ROUTER_TIME_READY: chrony synchronized; 10.4.20.1:123 listening')
+                    return True
+                last_error = (result.stderr.strip() or result.stdout.strip()
+                              or f'probe exit {result.returncode}')
+            except subprocess.TimeoutExpired:
+                last_error = 'router time probe timed out'
+            except OSError as exc:
+                Log.error(f'NORTH: router time probe unavailable: {exc}')
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(3, remaining))
+        Log.error(f'NORTH: router time authority not ready within {timeout}s: {last_error}')
+        return False
 
     def _bring_up_router(self):
         """Installed ranges use local power-on and deterministic management SSH.
