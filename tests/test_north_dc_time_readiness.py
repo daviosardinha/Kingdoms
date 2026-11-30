@@ -27,7 +27,9 @@ class DcTimeReadinessTests(unittest.TestCase):
         return evaluate_dc_time("GOAD-DC02", status)
 
     def test_observed_healthy_child(self):
-        self.assertTrue(self.child(HEALTHY).ready)
+        result = self.child(HEALTHY)
+        self.assertTrue(result.ready, result.detail)
+        self.assertIn("stratum=5", result.detail)
 
     def test_root_accepts_exact_router_forms_without_domain_signature(self):
         for peer in ("10.4.20.1", "10.4.20.1,0x8"):
@@ -55,7 +57,9 @@ class DcTimeReadinessTests(unittest.TestCase):
                          ("2 (Sync)", "3 (Spike)"),
                          ("Last Sync Error: 0", "Last Sync Error: 1")):
             with self.subTest(new=new):
-                self.assertFalse(self.child(HEALTHY.replace(old, new)).ready)
+                result = self.child(HEALTHY.replace(old, new))
+                self.assertFalse(result.ready)
+                self.assertIn("clock_not_synchronized", result.detail)
 
     def test_sample_freshness_relative_to_current_poll(self):
         self.assertTrue(self.child(HEALTHY.replace("71.4939711", "512")).ready)
@@ -64,7 +68,18 @@ class DcTimeReadinessTests(unittest.TestCase):
 
     def test_child_requires_observed_domain_signature(self):
         for value in ("0 (None)", "2 (Authenticated)", "8 (Unknown)"):
-            self.assertFalse(self.child(HEALTHY.replace("8 (SignatureAuthenticated )", value)).ready)
+            result = self.child(HEALTHY.replace("8 (SignatureAuthenticated )", value))
+            self.assertFalse(result.ready)
+            self.assertIn("domain_time_not_signature_authenticated", result.detail)
+
+    def test_nested_stratum_description_does_not_accept_malformed_fields(self):
+        old = "5 (secondary reference - syncd by (S)NTP)"
+        for value in ("5 (secondary reference - syncd by (S)NTP",
+                      "5 (description))", "5 (description) trailing", "5.5"):
+            with self.subTest(value=value):
+                result = self.child(HEALTHY.replace(old, value))
+                self.assertFalse(result.ready)
+                self.assertEqual(result.detail, "invalid_status=Stratum")
 
     def test_missing_duplicate_and_malformed_status_fail_closed(self):
         for status in (HEALTHY.replace("State Machine: 2 (Sync)\n", ""),

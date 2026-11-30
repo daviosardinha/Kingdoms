@@ -53,7 +53,9 @@ def evaluate_dc_time(machine, status):
         return fields[name.casefold()]
 
     def integer(name):
-        match = re.fullmatch(r"(\d+)(?:\s*\([^)]*\))?", field(name))
+        # Windows includes nested "(S)" in its descriptive stratum suffix.
+        # Match the entire numeric field and balanced one-level nesting.
+        match = re.fullmatch(r"(\d+)(?:\s*\((?:[^()]|\([^()]*\))*\))?", field(name))
         if not match:
             raise ValueError(name)
         return int(match[1])
