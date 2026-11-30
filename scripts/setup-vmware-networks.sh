@@ -17,7 +17,12 @@ if [[ "${1:-}" == "--north" ]]; then
   fi
   if [[ "${1:-}" == "handoff-release-plan" ]]; then
     shift
-    # Read-only manifest of THIS preserved NORTH instance. No shutdown.
+    # Historical, exact-mapping read-only manifest. Never forward arbitrary
+    # options to the shared plan/apply parser (including abbreviated flags).
+    if [[ $# -ne 2 || "${1:-}" != "--provider-dir" || "${2:-}" != /* ]]; then
+      echo "[BLOCKED] Usage: --north handoff-release-plan --provider-dir ABS_PATH (read-only)" >&2
+      exit 2
+    fi
     [[ ${EUID} -eq 0 ]] || { echo "[BLOCKED] sudo required for NORTH owner inspection" >&2; exit 1; }
     exec env PYTHONPATH="${KINGDOMS_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
       python3 -m goad.course1_offline_release "$@"

@@ -4,7 +4,10 @@ The old five VMX files and Vagrant identities are NEVER modified. The reviewed
 manifest is bound to the owner, immutable baseline, source-derived assets and
 the EXACT thirteen Vagrant NAT rules, not to an arbitrary host-wide reset.
 
-Only use the mutating entrypoint after a successful source gate and a deliberate
+This is a historical operator-only utility for the exact reviewed NAT mapping
+below, not a general NORTH retirement mechanism. Do not infer new mappings
+from these constants. Only use the mutating entrypoint after a successful
+source gate and a deliberate
 operator handoff (five guests stopped, removed from Workstation Library, never
 deleted from disk). All modifying operations run under the existing vmnet lock.
 """
@@ -477,7 +480,7 @@ def release(provider, inventory, reviewed_sha256, networking=NETWORKING,
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--provider-dir", required=True)
     parser.add_argument("--reviewed-sha256",
                         help="Previously recorded release-plan reviewed_sha256")
