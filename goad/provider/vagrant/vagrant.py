@@ -140,7 +140,20 @@ class VagrantProvider(Provider):
                 # provisioning transport just to power on. Other segmented
                 # providers retain their existing install/bring-up behavior.
                 start_existing = getattr(self, '_start_existing_instance', None)
+                ready = False
                 restored = True
+                north = getattr(self, 'lab_name', None) == 'NORTH'
+
+                def cleanup_failed_north():
+                    # Cleanup is not acceptance. Preserve the initial failure,
+                    # even if a separate isolation operation also fails.
+                    cleanup = getattr(self, '_cleanup_failed_north_start', None)
+                    try:
+                        return callable(cleanup) and cleanup()
+                    except Exception as exc:
+                        Log.error(f'NORTH: failed-start cleanup raised: {exc}')
+                        return False
+
                 try:
                     if callable(start_existing):
                         ready = start_existing(vm_name) if vm_name is not None else start_existing()
@@ -150,7 +163,17 @@ class VagrantProvider(Provider):
                     # Close temporary management routing even when startup or
                     # readiness fails, or the operator interrupts the wait.
                     if original_mode == 'exercise':
-                        restored = callable(set_mode) and set_mode('exercise')
+                        if north and not ready:
+                            restored = cleanup_failed_north()
+                        elif north:
+                            restored = False
+                            try:
+                                restored = callable(set_mode) and set_mode('exercise')
+                            finally:
+                                if not restored:
+                                    cleanup_failed_north()
+                        else:
+                            restored = callable(set_mode) and set_mode('exercise')
                         if not restored:
                             Log.error('GOAD_NOMAD: exercise isolation restoration failed; inspect router policy and host routes')
 

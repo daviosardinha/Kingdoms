@@ -401,7 +401,8 @@ _ALLOWED_SOURCE_NAMES = frozenset({
 })
 
 
-def _execute_source(session, path, args=(), *, _pre_execution_retry=1):
+def _execute_source(session, path, args=(), *, _pre_execution_retry=1,
+                    reconnect=None):
     """Transfer a pinned repository script in bounded WinRM calls and execute it.
 
     This is an internal source-transfer path, NOT an arbitrary command upload
@@ -450,6 +451,7 @@ def _execute_source(session, path, args=(), *, _pre_execution_retry=1):
     error = None
     output = None
     execution_started = False
+    stage = "upload"
     try:
         for offset in range(0, len(payload), _WINRM_CHUNK_BYTES):
             chunk = base64.b64encode(
@@ -489,7 +491,9 @@ def _execute_source(session, path, args=(), *, _pre_execution_retry=1):
         # Windows code may execute before a WinRM response is lost. Never retry
         # a source execution that was even attempted.
         execution_started = True
+        stage = "execution"
         output = _run(session, execute, "NORTH_SOURCE_SCRIPT_COMPLETED")
+        stage = "execution-confirmed"
     except Exception as exc:
         error = exc
     # First Windows boot may restart WinRM during chunk transfer. A failed
@@ -498,9 +502,15 @@ def _execute_source(session, path, args=(), *, _pre_execution_retry=1):
     cleanup_error = None
     for cleanup_attempt in range(6):
         try:
+            if cleanup_attempt and reconnect is not None:
+                # Reauthenticate the original guest before touching its exact
+                # staging file. Never replay a possibly executed script.
+                session = reconnect()
             _run(session, cleanup, "NORTH_STAGE_REMOVED")
             cleanup_error = None
             break
+        except NorthGuestIdentityMismatch:
+            raise
         except NorthGuestRecoveryBlocked as exc:
             cleanup_error = exc
             if cleanup_attempt < 5:
@@ -508,7 +518,10 @@ def _execute_source(session, path, args=(), *, _pre_execution_retry=1):
     if cleanup_error is not None:
         raise NorthGuestRecoveryBlocked(
             "NORTH source script guest-temp cleanup not confirmed after bounded "
-            "WinRM recovery; do not repeat execution automatically"
+            "WinRM recovery; do not repeat execution automatically; "
+            f"script={source.name}; stage={stage}; "
+            f"operation_error={type(error).__name__ if error else 'none'}; "
+            f"cleanup_error={type(cleanup_error).__name__}"
         ) from (error or cleanup_error)
     if error is not None:
         # The execute call has NOT occurred. Cleanup is now confirmed, so
@@ -517,7 +530,8 @@ def _execute_source(session, path, args=(), *, _pre_execution_retry=1):
                 and _pre_execution_retry > 0):
             time.sleep(5)
             return _execute_source(
-                session, path, args, _pre_execution_retry=_pre_execution_retry - 1
+                session, path, args, _pre_execution_retry=_pre_execution_retry - 1,
+                reconnect=reconnect,
             )
         raise error
     return output
@@ -540,7 +554,25 @@ def recover_north_first_boot(provider, machine, *, address_hint=None):
 
     # WinRM HTTP can exist on the StefanScherer box before the Vagrant shell
     # provisioners have run. Powershell >=5 already makes WMF3 hotfix a no-op.
-    _execute_source(session, ROOT / "vagrant" / "ConfigureRemotingForAnsible.ps1")
+    original_vmx, original_guest, original_values = owned_guest(provider, machine)
+    if original_guest != guest:
+        raise NorthGuestIdentityMismatch("Guest topology changed before provision")
+
+    def reconnect():
+        vmx, current_guest, values = owned_guest(provider, machine)
+        if (vmx != original_vmx or current_guest != original_guest or
+                values.get("ethernet0.generatedaddress") !=
+                original_values.get("ethernet0.generatedaddress")):
+            raise NorthGuestIdentityMismatch("Original guest identity changed during cleanup")
+        fresh, confirmed_address, confirmed_guest = prove_guest(
+            provider, machine, timeout=90, address_hint=address
+        )
+        if confirmed_address != address or confirmed_guest != original_guest:
+            raise NorthGuestIdentityMismatch("Guest endpoint changed during cleanup")
+        return fresh
+
+    _execute_source(session, ROOT / "vagrant" / "ConfigureRemotingForAnsible.ps1",
+                    reconnect=reconnect)
     session, address, verified_guest = prove_guest(
         provider, machine, timeout=90, address_hint=address
     )
@@ -548,6 +580,6 @@ def recover_north_first_boot(provider, machine, *, address_hint=None):
         raise NorthGuestRecoveryBlocked("Guest topology changed during provision")
     _execute_source(session, ROOT / "vagrant" / "fix_ip.ps1", (
         guest["address"], guest["gateway"], EXPECTED[machine]
-    ))
+    ), reconnect=reconnect)
     prove_canonical_guest(provider, machine, timeout=90, address_hint=address)
     return True

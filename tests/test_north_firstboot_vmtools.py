@@ -334,7 +334,7 @@ class ProviderSourceContracts(unittest.TestCase):
         self.assertIn("tools_service=$($toolsService)", text)
         self.assertIn("'Missing'", text)
 
-    def test_base_installer_runs_only_setup_on_tools_media(self):
+    def test_north_installer_has_strict_tools_media_selection(self):
         source = VMWARE_SOURCE.read_text()
         self.assertIn("VolumeName -match '(?i)vmware", source)
         self.assertIn("Ambiguous VMware Tools installation media", source)
@@ -430,6 +430,30 @@ class InstallerRebootTests(unittest.TestCase):
             status_code=status,
             std_out=("GOAD_VMTOOLS_INSTALL_EXIT=%d\n" % code).encode(),
         )
+
+    def test_non_north_keeps_legacy_setup_and_reboot_contract(self):
+        for profile in ("GOAD", "PURPLE", "WSLPE"):
+            with self.subTest(profile=profile):
+                install, provider, session = self.make_installer(
+                    self.response(0), SimpleNamespace(status_code=0))
+                provider.lab_name = profile
+                self.assertTrue(install(provider, "GOAD-WS01", "/original/ws01.vmx", 2207))
+                setup = session.run_ps.call_args_list[0].args[0]
+                self.assertIn("Select-Object -First 1", setup)
+                self.assertNotIn("$northToolsBootstrap", setup)
+                self.assertNotIn("GOAD_VMTOOLS_POST_SETUP", setup)
+                self.assertNotIn("setup64.exe", setup)
+                self.assertEqual(session.run_ps.call_args_list[1].args[0],
+                                 "shutdown.exe /r /t 5 /f | Out-Null")
+
+    def test_north_retains_strict_media_selection(self):
+        install, provider, session = self.make_installer(self.response(1641))
+        self.assertTrue(install(provider, "GOAD-WS01", "/original/ws01.vmx", 2207))
+        setup = session.run_ps.call_args_list[0].args[0]
+        self.assertIn("VolumeName -match", setup)
+        self.assertIn("Ambiguous VMware Tools installation media", setup)
+        self.assertIn("setup64.exe", setup)
+        self.assertIn("refusing overlapping VMware Tools setup", setup)
 
     def test_1641_does_not_send_second_restart(self):
         install, provider, session = self.make_installer(self.response(1641))

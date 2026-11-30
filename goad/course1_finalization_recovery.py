@@ -8,6 +8,7 @@ GOAD_NOMAD validate command alone promotes status after live checks pass.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 INSTANCE = "0da0a9-north-vmware"
@@ -106,4 +107,77 @@ def prove_north_finalization_recovery(instance: Path, provider: Path,
     require(all(row["outcome"] == "succeeded"
                 for row in phases if row.get("kind") == "playbook_attempt"),
             "Receipt contains an unsuccessful playbook attempt")
+    return True
+
+
+
+def prove_north_install_attempt(instance: Path, provider: Path,
+                                metadata: dict, attempt: str) -> bool:
+    """Authorize pending metadata for read-only proof, not status promotion."""
+    require(
+        re.fullmatch(r"[a-f0-9]{6}-north-vmware", instance.name) is not None
+        and provider == instance / "provider"
+        and instance.is_dir() and not instance.is_symlink()
+        and provider.is_dir() and not provider.is_symlink()
+        and instance.resolve(strict=True) == instance
+        and provider.resolve(strict=True) == provider,
+        "Active NORTH install path is not canonical",
+    )
+    require(
+        isinstance(metadata, dict)
+        and (metadata.get("id"), metadata.get("lab"),
+             metadata.get("provider"), metadata.get("status"))
+        == (instance.name, "NORTH", "vmware", "ready for provisioning"),
+        "Active NORTH install metadata is not pending",
+    )
+    require(
+        isinstance(attempt, str)
+        and re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}", attempt)
+        is not None,
+        "Invalid NORTH install attempt identity",
+    )
+    mode = provider / ".goad-nomad-mode"
+    require(mode.is_file() and not mode.is_symlink()
+            and mode.read_text(encoding="utf-8").strip() == "exercise",
+            "Active NORTH install is not isolated in exercise mode")
+    timing = instance / "install-timings"
+    require(timing.is_dir() and not timing.is_symlink()
+            and timing.resolve(strict=True) == timing,
+            "Active NORTH timing directory absent or unsafe")
+    receipt = timing / (attempt + ".json")
+    require(receipt.is_file() and not receipt.is_symlink()
+            and receipt.stat().st_size <= 1048576,
+            "Active NORTH receipt absent or unsafe")
+    try:
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise NorthFinalizationRecoveryBlocked(
+            "Active NORTH receipt is not readable JSON"
+        ) from exc
+    require(
+        isinstance(data, dict)
+        and (data.get("schema_version"), data.get("instance_id"),
+             data.get("attempt_id"), data.get("status"))
+        == (1, instance.name, attempt, "ansible_running")
+        and data.get("provider_success") is True
+        and data.get("partial") is True,
+        "Receipt does not describe the active full NORTH installation",
+    )
+    phases = data.get("ansible_phases")
+    require(isinstance(phases, list) and all(
+        isinstance(row, dict)
+        and row.get("kind") in ("phase", "playbook_attempt")
+        and isinstance(row.get("label"), str)
+        and row.get("outcome") in ("succeeded", "failed")
+        for row in phases
+    ), "Invalid active NORTH Ansible phase evidence")
+    expected = [
+        ("Provisioning management-plane preparation", "succeeded"),
+        *((f"Playbook {name}", "succeeded") for name in PLAYBOOKS),
+        ("Final exercise-mode transition", "succeeded"),
+    ]
+    normal = [(row["label"], row["outcome"]) for row in phases
+              if row["kind"] == "phase"]
+    require(normal == expected,
+            "Active receipt must prove all 21 NORTH playbooks and isolation")
     return True

@@ -9,10 +9,28 @@ PROVIDER="${GOAD_PROVIDER_DIR:-}"
 fail() { printf '[BLOCKED] NORTH runtime: %s\n' "$*" >&2; exit 1; }
 pass() { printf '[PASS] %s\n' "$*"; }
 
+INSTALL_ATTEMPT=""
+if [[ $# -ne 0 ]]; then
+  [[ $# -eq 2 && "$1" == "--install-attempt" && -n "$2" ]] ||
+    fail "Unexpected runtime validator arguments"
+  INSTALL_ATTEMPT="$2"
+fi
+export KINGDOMS_NORTH_VALIDATOR_ATTEMPT="$INSTALL_ATTEMPT"
+
 [[ "${GOAD_LAB_PROFILE:-}" == "NORTH" ]] || fail "GOAD_LAB_PROFILE must be NORTH"
 [[ "$PROVIDER" == /* && -d "$PROVIDER" && ! -L "$PROVIDER" ]] ||
   fail "Missing exact absolute NORTH provider directory"
-[[ -d "$ROOT/.git" ]] || fail "Not in the tracked KINGDOMS clone"
+# A normal checkout has a .git directory; an independently validated Git
+# worktree has a .git file. Verify Git's authoritative root and tracked source
+# rather than rejecting the worktree layout.
+[[ -d "$ROOT/.git" || -f "$ROOT/.git" ]] ||
+  fail "Not in a tracked KINGDOMS checkout or worktree"
+git_root="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" ||
+  fail "KINGDOMS Git source root could not be verified"
+[[ "$git_root" == "$ROOT" ]] ||
+  fail "Validator is not executing from the exact KINGDOMS checkout root"
+git -C "$ROOT" ls-files --error-unmatch -- scripts/validate-north-runtime.sh >/dev/null 2>&1 ||
+  fail "NORTH runtime validator is not tracked by Git"
 
 for cmd in python3 vmrun ip sudo ssh; do
   command -v "$cmd" >/dev/null 2>&1 || fail "Missing dependency $cmd"
@@ -61,7 +79,19 @@ data = json.loads(meta.read_text(encoding="utf-8"))
 check((data.get("id"), data.get("lab"), data.get("provider")) ==
       (instance.name, "NORTH", "vmware"), "Instance is not NORTH")
 recovered = False
-if data.get("status") == "installed":
+pending_install = False
+attempt = os.environ["KINGDOMS_NORTH_VALIDATOR_ATTEMPT"]
+if attempt:
+    from goad.course1_finalization_recovery import (
+        NorthFinalizationRecoveryBlocked, prove_north_install_attempt,
+    )
+    try:
+        prove_north_install_attempt(instance, provider, data, attempt)
+    except (NorthFinalizationRecoveryBlocked, OSError, UnicodeError, ValueError) as exc:
+        check(False, "Active NORTH installation not authorized: " + str(exc))
+    pending_install = True
+    print("[PASS] NORTH_ACTIVE_INSTALL_ATTEMPT_ATTESTED")
+elif data.get("status") == "installed":
     pass
 elif data.get("status") == "not provided":
     # This exception does NOT assert installation is complete. It only lets
@@ -129,7 +159,9 @@ for vm in names:
           f"{vm} canonical VMnet/MAC contract differs")
     print(f"[PASS] {vm}: exact VMX running, {vmnet}, persistent NAT off")
 print("[PASS] NORTH_FIVE_OWNED_VMS_RUNNING")
-if recovered:
+if pending_install:
+    print("[PASS] NORTH_ACTIVE_INSTALL_PENDING_RUNTIME_PROOF")
+elif recovered:
     print("[PASS] NORTH_RECOVERED_INSTANCE_PENDING_RUNTIME_PROOF")
 else:
     print("[PASS] NORTH_INSTANCE_INSTALLED_EXERCISE")

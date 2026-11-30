@@ -410,7 +410,10 @@ class GoadNomadVmwareProvider(VmwareProvider):
         Log.info('GOAD_NOMAD: provisioning complete; enforcing final exercise isolation')
         return self.set_runtime_mode('exercise')
 
-    def validate_runtime(self):
+    def validate_runtime(self, install_attempt=None):
+        if install_attempt is not None and self.lab_name != 'NORTH':
+            Log.error('Active installation acceptance is NORTH-only')
+            return False
         if not self.is_goad_nomad_segmented():
             Log.error('GOAD_NOMAD runtime validation is only available for GOAD/VMware')
             return False
@@ -432,8 +435,11 @@ class GoadNomadVmwareProvider(VmwareProvider):
             Log.info('NORTH: validating owned five-VM exercise state without mode changes')
         else:
             Log.info('GOAD_NOMAD: launching clean network-segmentation runtime validation')
+        command = ['bash', validator]
+        if install_attempt is not None:
+            command.extend(['--install-attempt', install_attempt])
         result = subprocess.run(
-            ['bash', validator],
+            command,
             cwd=root,
             env=self._provider_env(),
             check=False,
