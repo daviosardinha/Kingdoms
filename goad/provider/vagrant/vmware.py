@@ -216,7 +216,8 @@ if ($svc -and $file) {
 
         try:
             session = self._winrm_session(port)
-            install = session.run_ps(
+            if north:
+                install = session.run_ps(
                 ('$northToolsBootstrap = $true\n' if north else
                  '$northToolsBootstrap = $false\n') + r'''
 $ErrorActionPreference = 'Stop'
@@ -255,6 +256,28 @@ $svc = Get-Service -Name VMTools -ErrorAction SilentlyContinue
 $state = if ($null -eq $svc) { 'Missing' } else { [string]$svc.Status }
 Write-Output "GOAD_VMTOOLS_POST_SETUP|service=$state|binary=$([bool](Test-Path 'C:\Program Files\VMware\VMware Tools\vmtoolsd.exe'))"
 ''')
+            else:
+                # Preserve the existing non-NORTH setup contract.
+                install = session.run_ps(r'''
+$ErrorActionPreference = 'Stop'
+$deadline = (Get-Date).AddSeconds(90)
+$setup = $null
+while ((Get-Date) -lt $deadline -and -not $setup) {
+    $setup = Get-CimInstance Win32_LogicalDisk |
+        Where-Object { $_.DriveType -eq 5 } |
+        ForEach-Object {
+            $candidate = "$($_.DeviceID)\setup.exe"
+            if (Test-Path $candidate) { $candidate }
+        } |
+        Select-Object -First 1
+    if (-not $setup) { Start-Sleep -Seconds 2 }
+}
+if (-not $setup) { throw 'VMware Tools setup.exe was not found on a mounted CD/DVD drive' }
+
+$p = Start-Process -FilePath $setup -ArgumentList '/S','/v"/qn REBOOT=ReallySuppress"' -Wait -PassThru
+Write-Output "GOAD_VMTOOLS_INSTALL_EXIT=$($p.ExitCode)"
+if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+''')
             if install.status_code != 0:
                 Log.error(f'GOAD_NOMAD: VMware Tools installer failed for {machine}')
                 return False
@@ -284,7 +307,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Restart command failed' }
                         Log.warning(f'NORTH: {machine} restart not acknowledged; no retry')
                         return False
             else:
-                Log.info(f'GOAD_NOMAD: VMware Tools setup completed on {machine}; rebooting to verify guest health')
+                Log.info(f'GOAD_NOMAD: VMware Tools installed on {machine}; rebooting guest')
                 session.run_ps("shutdown.exe /r /t 5 /f | Out-Null")
         except Exception as exc:
             if north:
