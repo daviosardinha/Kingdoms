@@ -643,6 +643,122 @@ class GoadKingdomsVmwareProvider(GoadNomadVmwareProvider):
             Log.error(f'NORTH: {machine} direct recovery failed after guest identity proof: {exc}')
         return False
 
+    def _north_firstboot_ensure_tools(self, machine):
+        """NORTH first boot: prove guest, install completely missing Tools once.
+
+        Vagrant may fail its first NIC/guest operation before the canonical lab
+        address exists. Authenticate the exact original Windows VM through its
+        forwarded NAT WinRM and both VMX-owned NIC MACs before mutation. The
+        canonical address, routes and WinRM HTTPS remain mandatory later in
+        the ordinary direct-recovery and provisioning readiness gates.
+
+        Healthy Tools need no mutation. Partially registered Tools or an MSI
+        transaction are *not* permission to reinstall. A persistent one-shot
+        marker prevents a failed attempt from being silently replayed.
+        Other labs keep their existing VMware bootstrap behavior.
+        """
+        if self.lab_name != 'NORTH':
+            return super()._ensure_vmware_tools(machine)
+
+        from goad.course1_firstboot_vmtools import (
+            NorthFirstbootToolsBlocked, inspect_firstboot_guest_tools,
+        )
+        from goad.course1_direct_winrm import NorthGuestRecoveryBlocked
+
+        if machine not in ('GOAD-DC01', 'GOAD-DC02', 'GOAD-SRV02', 'GOAD-WS01'):
+            Log.error(f'NORTH: unexpected first-boot Tools target: {machine}')
+            return False
+        try:
+            port = self._winrm_forwarded_port(machine)
+            if not port or not self._wait_winrm_ready(port, 60):
+                Log.error(f'NORTH: {machine} first-boot authenticated WinRM unavailable')
+                return False
+            vmx, state = inspect_firstboot_guest_tools(
+                self.path, machine, self._winrm_session(port)
+            )
+        except (NorthFirstbootToolsBlocked, NorthGuestRecoveryBlocked,
+                OSError, ValueError) as exc:
+            Log.error(f'NORTH: {machine} initial VMware Tools inventory blocked: {exc}')
+            return False
+
+        Log.info(f'NORTH: {machine} authenticated first-boot VMware Tools state={state}')
+        if state == 'healthy':
+            if self._authenticated_guest_install_ready(machine, timeout=12):
+                Log.success(f'NORTH: {machine} first-boot VMware Tools and '
+                            'canonical guest readiness verified')
+                return True
+            Log.warning(f'NORTH: {machine} VMware Tools healthy but canonical '
+                        'lab address/readiness incomplete; allowing existing '
+                        'direct recovery or Vagrant provisioning, not reinstall')
+            return False
+        if state != 'missing':
+            Log.error(f'NORTH: {machine} VMware Tools partially installed or '
+                      'an MSI operation is active; refusing automatic reinstall')
+            return False
+
+        marker = os.path.join(
+            os.path.dirname(os.path.realpath(self.path)),
+            f'.north-firstboot-vmtools-{machine}.attempted',
+        )
+        try:
+            fd = os.open(
+                marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                getattr(os, 'O_NOFOLLOW', 0), 0o600,
+            )
+        except OSError as exc:
+            Log.error(f'NORTH: {machine} VMware Tools first-boot repair already '
+                      f'attempted or marker unavailable: {exc}')
+            return False
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(f'machine={machine}\nvmx={vmx}\n')
+
+        Log.warning(f'NORTH: {machine} VMware Tools completely missing; '
+                    'installing once on original registered Windows guest')
+        installer_returned = False
+        try:
+            installer_returned = bool(
+                self._install_vmware_tools(machine, vmx, port)
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            Log.warning(f'NORTH: {machine} VMware Tools bootstrap interrupted: {exc}')
+
+        # The inherited installer can return False only because Workstation's
+        # vmrun guest-IP telemetry remains stale. Never accept that return
+        # value alone. Recheck authenticated Windows service+binary+process
+        # on the exact same VMX, with a bounded read-only convergence window.
+        deadline = time.monotonic() + 90
+        last_state = 'unavailable'
+        while time.monotonic() < deadline:
+            if self._wait_winrm_ready(port, 5):
+                try:
+                    final_vmx, last_state = inspect_firstboot_guest_tools(
+                        self.path, machine, self._winrm_session(port)
+                    )
+                    if final_vmx != vmx:
+                        Log.error('NORTH: original guest VMX changed during Tools install')
+                        return False
+                    if last_state == 'healthy':
+                        if self._authenticated_guest_install_ready(
+                                machine, timeout=12):
+                            Log.success(f'NORTH: {machine} VMware Tools and '
+                                        'canonical guest readiness verified')
+                            return True
+                        Log.warning(f'NORTH: {machine} VMware Tools installed '
+                                    'and authenticated, but canonical lab '
+                                    'readiness is still pending; delegating to '
+                                    'existing first-boot recovery without '
+                                    'reinstalling Tools')
+                        return False
+                except (NorthFirstbootToolsBlocked, NorthGuestRecoveryBlocked,
+                        OSError, ValueError) as exc:
+                    last_state = f'guest-inventory-unavailable:{type(exc).__name__}'
+            time.sleep(5)
+
+        Log.error(f'NORTH: {machine} VMware Tools failed first-boot verification '
+                  f'(installer_returned={installer_returned}; state={last_state}); '
+                  'one-shot marker retained; do not replay automatically')
+        return False
+
     def _north_tools_transition_gate(self, machine, phase):
         """Prove or repair one exact NORTH Windows guest at a reboot boundary.
 
@@ -916,7 +1032,8 @@ class GoadKingdomsVmwareProvider(GoadNomadVmwareProvider):
             result = session.run_ps(rf"""
 $ErrorActionPreference = 'Stop'
 
-$svc = Get-Service -Name VMTools -ErrorAction Stop
+$svc = Get-Service -Name VMTools -ErrorAction SilentlyContinue
+$toolsService = if ($null -eq $svc) {{ 'Missing' }} else {{ [string]$svc.Status }}
 $file = Test-Path 'C:\Program Files\VMware\VMware Tools\vmtoolsd.exe'
 $proc = Get-Process -Name vmtoolsd -ErrorAction SilentlyContinue
 $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
@@ -924,7 +1041,7 @@ $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
     Select-Object -First 1
 
 if (
-    $svc.Status -eq 'Running' -and
+    $null -ne $svc -and $svc.Status -eq 'Running' -and
     $file -and
     $proc -and
     $ip
@@ -932,7 +1049,7 @@ if (
     Write-Output 'GOAD_KINGDOMS_GUEST_READY'
 }}
 # Emit evidence without relaxing the original all-conditions-ready gate.
-Write-Output "GOAD_KINGDOMS_GUEST_DIAG|tools_service=$($svc.Status)|tools_file=$([bool]$file)|tools_process=$([bool]$proc)|canonical_ip=$([bool]$ip)"
+Write-Output "GOAD_KINGDOMS_GUEST_DIAG|tools_service=$($toolsService)|tools_file=$([bool]$file)|tools_process=$([bool]$proc)|canonical_ip=$([bool]$ip)"
 """)
         except Exception as exc:
             Log.warning(
@@ -1078,6 +1195,13 @@ if (
                         'telemetry as advisory'
                     )
                 return True
+
+            # NORTH must first classify an exact authenticated guest without
+            # requiring the lab IPv4, which may be unset until Vagrant runs its
+            # first adapter provisioner. Never invoke the generic installer
+            # against a missing or partially registered NORTH Tools package.
+            if self.lab_name == 'NORTH':
+                return self._north_firstboot_ensure_tools(machine)
 
             # Guest state is not yet proven. The inherited helper may install or
             # repair VMware Tools, but its success is not sufficient for
@@ -1323,6 +1447,161 @@ Write-Output 'GOAD_VMTOOLS_RESTARTED'
         Log.success('GOAD Kingdoms: all instance VMs stopped and VMware state verified (no Vagrant NAT communicator)')
         return True
 
+    def _cleanup_failed_north_start(self):
+        """Close independently authorized isolation paths after failed start.
+
+        Full host ownership still gates router changes and successful
+        acceptance. The route controller independently proves its own route
+        ownership. Local NIC disconnects require exact registered VMX identity,
+        live VMware inventory and the original NORTH NIC contract. No guest
+        readiness probes, power-on, persistent VMX writes or NAT reconnects.
+        """
+        from pathlib import Path
+        from goad.course1_direct_winrm import EXPECTED, _vmx_properties
+        from goad.kingdoms_topology import load_course1_topology
+
+        if self.lab_name != 'NORTH':
+            return False
+        path = getattr(self, 'path', None)
+        if not path:
+            return False
+        provider = Path(os.path.abspath(str(path)))
+        try:
+            if (not provider.is_dir() or provider.resolve(strict=True) != provider
+                    or provider.name != 'provider'
+                    or not re.fullmatch(r'[a-f0-9]{6}-north-vmware', provider.parent.name)):
+                Log.error('NORTH: failed-start cleanup requires exact original provider')
+                return False
+        except (OSError, ValueError, RuntimeError) as exc:
+            Log.error(f'NORTH: cannot identify cleanup provider: {exc}')
+            return False
+
+        Log.info('NORTH: restoring isolation after failed start (no readiness probes)')
+        ok = True
+        sudo_ready = False
+        host_verified = False
+        try:
+            sudo_ready = self._require_cached_sudo()
+            if sudo_ready:
+                host_verified = not self._course1_unwired()
+        except Exception as exc:
+            Log.error(f'NORTH: host cleanup attestation unavailable: {exc}')
+        if not host_verified:
+            ok = False
+            Log.error('NORTH: full host ownership/live state not verified; router changes blocked')
+
+        # The route controller checks its own exact provider-bound ownership
+        # record and kernel route. Never issue an unscoped ip route deletion.
+        if sudo_ready:
+            try:
+                route_script = self._script('provisioning-routes.sh')
+                if not route_script:
+                    raise RuntimeError('Owned route controller unavailable')
+                result = subprocess.run(
+                    ['sudo', '-n', 'bash', route_script, '--north', 'disable',
+                     '--provider-dir', str(provider)],
+                    check=False, timeout=45,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError('Owned route removal not confirmed')
+            except Exception as exc:
+                ok = False
+                Log.error(f'NORTH: owned route cleanup failed: {exc}')
+        else:
+            ok = False
+            Log.error('NORTH: route cleanup blocked by unavailable sudo credentials')
+
+        # Query raw inventory once. A missing/unreadable registration for one
+        # guest must not prevent inspection of the other local guests.
+        try:
+            result = subprocess.run(
+                ['vmrun', '-T', 'ws', 'list'], check=False,
+                capture_output=True, text=True, timeout=15,
+            )
+            lines = result.stdout.splitlines()
+            header = re.fullmatch(r'Total running VMs: (\d+)', lines[0]) if lines else None
+            paths = [line.strip() for line in lines[1:] if line.strip()]
+            if (result.returncode != 0 or not header
+                    or int(header[1]) != len(paths) or len(set(paths)) != len(paths)
+                    or any(not os.path.isabs(item) for item in paths)):
+                raise RuntimeError('Untrusted VMware running inventory')
+            running = set(paths)
+        except Exception as exc:
+            Log.error(f'NORTH: running VM inventory unavailable; isolation not proven: {exc}')
+            return False
+
+        def registered_vmx(machine):
+            root = provider / '.vagrant' / 'machines' / machine / 'vmware_desktop'
+            ident = root / 'id'
+            if (not ident.is_file() or ident.resolve(strict=True) != ident):
+                raise RuntimeError('Original Vagrant registration unavailable or linked')
+            vmx = Path(ident.read_text(encoding='utf-8').strip())
+            if (not vmx.is_absolute() or not vmx.is_file()
+                    or vmx.resolve(strict=True) != vmx
+                    or vmx.parent.parent != root or vmx.suffix.lower() != '.vmx'):
+                raise RuntimeError('Original VMX identity not verified')
+            return vmx
+
+        # Remote router mutation is not authorized by a local VMX alone.
+        if host_verified:
+            try:
+                router_vmx = registered_vmx('GOAD-ROUTER')
+                if str(router_vmx) not in running:
+                    raise RuntimeError('Router is offline; policy not verified')
+                if not self._apply_router_policy('exercise'):
+                    raise RuntimeError('Exercise router policy not confirmed')
+            except Exception as exc:
+                ok = False
+                Log.error(f'NORTH: router cleanup incomplete: {exc}')
+
+        try:
+            layout = load_course1_topology()
+        except Exception as exc:
+            Log.error(f'NORTH: cannot establish original NIC contract: {exc}')
+            return False
+
+        # No privileged operation or guest connection is needed to disconnect
+        # an exact local VMware NIC. Recheck each registration independently.
+        for machine, mac in EXPECTED.items():
+            try:
+                vmx = registered_vmx(machine)
+                values = _vmx_properties(vmx)
+                expected = {
+                    'ethernet0.connectiontype': 'nat',
+                    'ethernet0.present': 'true',
+                    'ethernet1.connectiontype': 'custom',
+                    'ethernet1.present': 'true',
+                    'ethernet1.vnet': layout['windows'][machine]['vmnet'].lower(),
+                    'ethernet1.address': mac.lower(),
+                }
+                if any(values.get(key) != value for key, value in expected.items()):
+                    raise RuntimeError('Original NORTH NIC contract not verified')
+                if values.get('ethernet0.startconnected') != 'false':
+                    ok = False
+                    Log.error(f'NORTH: persistent NAT isolation not proven for {machine}')
+                if str(vmx) not in running:
+                    Log.info(f'NORTH: {machine} powered off; skipping runtime NIC operation')
+                    continue
+                # Check that registration still points to this exact VMX.
+                if registered_vmx(machine) != vmx:
+                    raise RuntimeError('VMX registration changed during cleanup')
+                result = subprocess.run(
+                    ['vmrun', '-T', 'ws', 'disconnectNamedDevice', str(vmx), 'ethernet0'],
+                    check=False, capture_output=True, text=True, timeout=30,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError('Runtime NAT disconnect not confirmed: '
+                                       + (result.stderr.strip() or result.stdout.strip()))
+            except Exception as exc:
+                ok = False
+                Log.error(f'NORTH: {machine} local isolation cleanup incomplete: {exc}')
+
+        if ok:
+            Log.success('NORTH: failed-start isolation cleanup completed; lab readiness NOT proven')
+        else:
+            Log.error('NORTH: failed-start isolation cleanup incomplete; manual inspection required')
+        return ok
+
     def _restore_exercise_nic_contract_offline(self):
         """Reassert persistent exercise isolation while restored guests are off."""
         running = self._running_instance_vms()
@@ -1481,6 +1760,52 @@ Write-Output 'GOAD_VMTOOLS_RESTARTED'
         )
         return True
 
+    def _north_running_vmtools_policy_gate(self):
+        """Refuse NORTH guest mutation while running Windows VMs can auto-upgrade Tools.
+
+        Generated Vagrantfile migration affects the *next* provider apply, not
+        an already-running VMware Workstation guest. Inspect only the exact
+        registered VMX paths and never edit live VMX files.
+        """
+        if self.lab_name != 'NORTH':
+            return True
+
+        running = self._running_instance_vms()
+        if running is None:
+            Log.error('NORTH: VMware running-state inventory unavailable; '
+                      'cannot prove existing guests have manual Tools updates')
+            return False
+
+        for machine in running:
+            if machine not in ('GOAD-DC01', 'GOAD-DC02',
+                               'GOAD-SRV02', 'GOAD-WS01'):
+                continue
+            vmx = self._vmx_path(machine)
+            if not vmx or not os.path.isfile(vmx) or os.path.islink(vmx):
+                Log.error(f'NORTH: {machine} original VMware VMX unavailable')
+                return False
+            try:
+                with open(vmx, 'r', encoding='utf-8') as stream:
+                    policies = re.findall(
+                        r'(?im)^\s*tools\.upgrade\.policy\s*=\s*"([^"]+)"\s*$',
+                        stream.read(),
+                    )
+            except (OSError, UnicodeError) as exc:
+                Log.error(f'NORTH: {machine} VMware Tools policy unreadable: {exc}')
+                return False
+            if policies != ['manual']:
+                Log.error(
+                    f'NORTH: {machine} running VMX Tools upgrade policy is '
+                    f'{policies!r}; select "Update manually (do nothing)" '
+                    'in VMware Workstation and verify the saved VMX before '
+                    'resuming. No live VMX write attempted.'
+                )
+                return False
+
+        Log.success('NORTH: all running original Windows VMX files pin '
+                    'manual VMware Tools upgrades')
+        return True
+
     def install(self):
         """Bring up a segmented GOAD instance with fail-closed Windows recovery."""
         if self._course1_unwired():
@@ -1507,6 +1832,12 @@ Write-Output 'GOAD_VMTOOLS_RESTARTED'
             return False
 
         if not self._sync_goad_nomad_vagrantfile_compatibility():
+            return False
+
+        # A generated Vagrantfile policy protects future boots, not existing
+        # running guests. Refuse an unmanaged Tools power-cycle upgrade before
+        # the router, any Windows Vagrant up, or evaluation rearm/reboot.
+        if self.lab_name == 'NORTH' and not self._north_running_vmtools_policy_gate():
             return False
 
         # Bring up the router independently so a Windows guest failure cannot
@@ -1755,8 +2086,8 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
         controllers must be advertising before dependent guests are allowed to
         boot, and members must establish their secure Netlogon session and
         authenticated domain-time source before startup is considered complete.
-        This is validation only: no trust, machine-password or W32Time state is
-        rewritten here.
+        NORTH members may request one native NT5DS rediscovery after repeated
+        time-only failures. No trust, machine-password or time policy changes.
         """
         contracts = {
             'GOAD-DC01': {
@@ -1859,14 +2190,87 @@ if ($LASTEXITCODE -ne 0 -or $source -ine '{contract['dc']}') {{
 Write-Output 'KINGDOMS_INSTALLED_AD_READY'
 """
 
+        north_member = (getattr(self, 'lab_name', None) == 'NORTH'
+                        and contract['kind'] == 'member')
+        recovery_script = None
+        if north_member:
+            # Reuse the direct identity probe for both observation and recovery.
+            # A structured marker is emitted only after DNS, secure channel and
+            # Netlogon have passed. Do not infer time failure from transport text.
+            time_block = f"""
+$source = (& w32tm.exe /query /source 2>$null | Out-String).Trim().TrimEnd('.')
+if ($LASTEXITCODE -ne 0 -or $source -ine '{contract['dc']}') {{
+    throw "W32Time source is '$source', expected {contract['dc']}"
+}}
+"""
+            observe_block = fr"""
+$ErrorActionPreference = 'Continue'
+$source = (& w32tm.exe /query /source 2>$null | Out-String).Trim().TrimEnd('.')
+$sourceRc = $LASTEXITCODE
+$status = (& w32tm.exe /query /status /verbose 2>$null | Out-String)
+$statusRc = $LASTEXITCODE
+if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
+    $statusRc -ne 0 -or $status -notmatch '(?im)^\s*Last Sync Error:\s*0\b' -or
+    $status -notmatch '(?im)^\s*Time Source Flags:\s*8\s*\(SignatureAuthenticated\s*\)') {{
+    Write-Output "KINGDOMS_INSTALLED_TIME_PENDING|source=$source|expected={contract['dc']}|source_rc=$sourceRc|status_rc=$statusRc"
+    exit 0
+}}
+"""
+            request = f"""
+    $type = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters' -Name Type -ErrorAction Stop).Type
+    if ($type -ine 'NT5DS' -or (Get-Service W32Time -ErrorAction Stop).Status -ne 'Running') {{
+        Write-Output 'KINGDOMS_INSTALLED_TIME_REDISCOVER_BLOCKED|policy_or_service'
+        exit 0
+    }}
+    $locator = @(& nltest.exe '/dsgetdc:{contract['domain']}' /timeserv /force 2>&1)
+    if ($LASTEXITCODE -ne 0) {{
+        Write-Output 'KINGDOMS_INSTALLED_TIME_REDISCOVER_BLOCKED|timeserv_locator'
+        exit 0
+    }}
+    $output = @(& w32tm.exe /resync /rediscover /nowait 2>&1)
+    $rc = $LASTEXITCODE
+    Write-Output "KINGDOMS_INSTALLED_TIME_REDISCOVER_REQUESTED|rc=$rc|detail=$($output -join ' ')"
+    exit 0
+"""
+            recovery_block = observe_block[:observe_block.index('    Write-Output "KINGDOMS_INSTALLED_TIME_PENDING|')] + request + '}\n'
+            if script.count(time_block) != 1:
+                Log.error('NORTH: installed member time probe contract mismatch')
+                return False
+            recovery_script = script.replace(time_block, recovery_block, 1)
+            script = script.replace(time_block, observe_block, 1)
+
         deadline = time.monotonic() + timeout
         last_error = None
+        time_failures = 0
+        recovery_attempted = False
         while time.monotonic() < deadline:
+            attempt_recovery = (north_member and time_failures >= 3
+                                and not recovery_attempted
+                                and deadline - time.monotonic() >= 45)
+            if attempt_recovery:
+                recovery_attempted = True
+                Log.info(f'NORTH: {machine} requesting one NT5DS rediscovery after time-only failures')
             try:
-                result = self._lab_winrm_session(host).run_ps(script)
+                result = self._lab_winrm_session(host).run_ps(
+                    recovery_script if attempt_recovery else script)
+                if north_member:
+                    output = result.std_out.decode(errors='replace').strip()
+                    markers = output.splitlines()
+                    if result.status_code == 0 and any(
+                        line.startswith('KINGDOMS_INSTALLED_TIME_PENDING|') for line in markers
+                    ):
+                        time_failures += 1
+                        last_error = output
+                        if time_failures == 1:
+                            Log.info(f'NORTH: {machine} {output}')
+                    else:
+                        time_failures = 0
+                    if attempt_recovery:
+                        Log.info(f'NORTH: {machine} rediscovery result: {output or result.std_err.decode(errors="replace").strip()}')
                 if (
                     result.status_code == 0
-                    and b'KINGDOMS_INSTALLED_AD_READY' in result.std_out
+                    and (b'KINGDOMS_INSTALLED_AD_READY' in result.std_out.splitlines()
+                         if north_member else b'KINGDOMS_INSTALLED_AD_READY' in result.std_out)
                 ):
                     Log.success(
                         f'GOAD Kingdoms: {machine} AD dependency readiness proven'
@@ -1878,7 +2282,10 @@ Write-Output 'KINGDOMS_INSTALLED_AD_READY'
                     or f'PowerShell status {result.status_code}'
                 )
             except Exception as exc:
+                time_failures = 0
                 last_error = exc
+                if attempt_recovery:
+                    Log.warning(f'NORTH: {machine} rediscovery outcome unknown; not replaying: {exc}')
             time.sleep(5)
 
         suffix = f': {last_error}' if last_error else ''

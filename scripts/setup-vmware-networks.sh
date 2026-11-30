@@ -15,6 +15,37 @@ if [[ "${1:-}" == "--north" ]]; then
     exec env PYTHONPATH="${KINGDOMS_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
       python3 -m goad.course1_host_network_apply diagnose "$@"
   fi
+  if [[ "${1:-}" == "handoff-release-plan" ]]; then
+    shift
+    # Historical, exact-mapping read-only manifest. Never forward arbitrary
+    # options to the shared plan/apply parser (including abbreviated flags).
+    if [[ $# -ne 2 || "${1:-}" != "--provider-dir" || "${2:-}" != /* ]]; then
+      echo "[BLOCKED] Usage: --north handoff-release-plan --provider-dir ABS_PATH (read-only)" >&2
+      exit 2
+    fi
+    [[ ${EUID} -eq 0 ]] || { echo "[BLOCKED] sudo required for NORTH owner inspection" >&2; exit 1; }
+    exec env PYTHONPATH="${KINGDOMS_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+      python3 -m goad.course1_offline_release "$@"
+  fi
+  if [[ "${1:-}" == "handoff-release" ]]; then
+    shift
+    # Explicit, checksum-bound OFFLINE host mutation. Never invoked by install.
+    [[ ${EUID} -eq 0 ]] || { echo "[BLOCKED] sudo required for NORTH offline release" >&2; exit 1; }
+    exec env PYTHONPATH="${KINGDOMS_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+      python3 -m goad.course1_offline_release --apply "$@"
+  fi
+  if [[ "${1:-}" == "handoff-review" ]]; then
+    shift
+    # Pure review. No VMware, systemd, VMX, ownership or file mutations.
+    exec env PYTHONPATH="${KINGDOMS_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+      python3 -m goad.course1_offline_release_review "$@"
+  fi
+  if [[ "${1:-}" == "handoff-plan" ]]; then
+    shift
+    # Read-only. Never unregister VMs or release the immutable owner here.
+    exec env PYTHONPATH="${KINGDOMS_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+      python3 -m goad.course1_offline_handoff "$@"
+  fi
   if [[ "${1:-}" == "verify" ]]; then
     shift
     # Installed-owner attestation is read-only and must inspect root-owned

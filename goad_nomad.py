@@ -685,6 +685,56 @@ class GoadNomad(BaseGoad):
         if self.lab_manager.get_current_instance() is not None:
             Log.info(f'Runtime Mode     : {provider.get_runtime_mode()}')
 
+    def _prime_north_lifecycle_sudo(self):
+        """Authenticate at the console boundary, never inside provider guards."""
+        provider = self.lab_manager.get_current_instance_provider()
+        if provider is None or getattr(provider, 'lab_name', None) != 'NORTH':
+            return True
+        segmented = getattr(provider, 'is_goad_nomad_segmented', None)
+        if not callable(segmented) or not segmented():
+            return True
+
+        try:
+            result = subprocess.run(
+                ['sudo', '-n', '-v'], check=False, timeout=15,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            if result.returncode == 0:
+                return True
+            if sys.stdin is None or not sys.stdin.isatty():
+                Log.error('NORTH: sudo authentication required; run sudo -v '
+                          'in the launch terminal before retrying')
+                return False
+            Log.info('NORTH: authenticating sudo before lifecycle ownership checks')
+            result = subprocess.run(['sudo', '-v'], check=False)
+            if result.returncode == 0:
+                return True
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            Log.error(f'NORTH: unable to initialize sudo credentials: {exc}')
+            return False
+        Log.error('NORTH: sudo authentication failed; no lifecycle changes attempted')
+        return False
+
+    def do_start(self, arg=''):
+        if not self._prime_north_lifecycle_sudo():
+            return False
+        return super().do_start(arg)
+
+    def do_stop(self, arg=''):
+        if not self._prime_north_lifecycle_sudo():
+            return False
+        return super().do_stop(arg)
+
+    def do_start_vm(self, arg):
+        if arg and not self._prime_north_lifecycle_sudo():
+            return False
+        return super().do_start_vm(arg)
+
+    def do_stop_vm(self, arg):
+        if arg and not self._prime_north_lifecycle_sudo():
+            return False
+        return super().do_stop_vm(arg)
+
     def do_mode(self, arg='status'):
         provider = self._nomad_provider(require_instance=True)
         if provider is None:
@@ -700,6 +750,8 @@ class GoadNomad(BaseGoad):
             Log.error('Usage: mode [status|provisioning|exercise]')
             return
 
+        if not self._prime_north_lifecycle_sudo():
+            return False
         if provider.set_runtime_mode(mode):
             Log.success(f'GOAD_NOMAD mode is now {mode}')
         else:
@@ -717,6 +769,8 @@ class GoadNomad(BaseGoad):
             Log.error('Load a GOAD/VMware instance before running GOAD_NOMAD validation')
             return False
 
+        if not self._prime_north_lifecycle_sudo():
+            return False
         if provider.validate_runtime():
             # Set READY only after the selected lab's complete runtime proof.
             # NORTH's exercise-only validator never changes the network mode;

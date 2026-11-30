@@ -253,10 +253,27 @@ class Ansible(Provisioner):
         # the lab into its normal exercise/training state before READY is set by
         # the controller.
         if full_lab_run and provision_result:
-            return self._profile_ansible_call(
+            isolated = self._profile_ansible_call(
                 profile, 'Final exercise-mode transition',
                 self._finalize_provider_provisioning,
             )
+            if not isolated:
+                return False
+            if self.lab_name == 'NORTH' and self.provider_name == 'vmware':
+                # Persist the exact completed manifest before permitting proof
+                # against pending metadata. No status is promoted by the script.
+                if profile is not None:
+                    if not self.provider._save_install_profile():
+                        Log.error('NORTH: cannot attest current installation receipt')
+                        return False
+                    return self._profile_ansible_call(
+                        profile, 'Post-isolation runtime acceptance',
+                        self.provider.validate_runtime,
+                        install_attempt=profile['attempt_id'],
+                    )
+                # An unprofiled full run gets no pending-install exception.
+                return self.provider.validate_runtime()
+            return isolated
 
         return provision_result
 
