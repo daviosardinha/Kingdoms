@@ -2025,8 +2025,8 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
         controllers must be advertising before dependent guests are allowed to
         boot, and members must establish their secure Netlogon session and
         authenticated domain-time source before startup is considered complete.
-        This is validation only: no trust, machine-password or W32Time state is
-        rewritten here.
+        NORTH members may request one native NT5DS rediscovery after repeated
+        time-only failures. No trust, machine-password or time policy changes.
         """
         contracts = {
             'GOAD-DC01': {
@@ -2129,14 +2129,87 @@ if ($LASTEXITCODE -ne 0 -or $source -ine '{contract['dc']}') {{
 Write-Output 'KINGDOMS_INSTALLED_AD_READY'
 """
 
+        north_member = (getattr(self, 'lab_name', None) == 'NORTH'
+                        and contract['kind'] == 'member')
+        recovery_script = None
+        if north_member:
+            # Reuse the direct identity probe for both observation and recovery.
+            # A structured marker is emitted only after DNS, secure channel and
+            # Netlogon have passed. Do not infer time failure from transport text.
+            time_block = f"""
+$source = (& w32tm.exe /query /source 2>$null | Out-String).Trim().TrimEnd('.')
+if ($LASTEXITCODE -ne 0 -or $source -ine '{contract['dc']}') {{
+    throw "W32Time source is '$source', expected {contract['dc']}"
+}}
+"""
+            observe_block = fr"""
+$ErrorActionPreference = 'Continue'
+$source = (& w32tm.exe /query /source 2>$null | Out-String).Trim().TrimEnd('.')
+$sourceRc = $LASTEXITCODE
+$status = (& w32tm.exe /query /status /verbose 2>$null | Out-String)
+$statusRc = $LASTEXITCODE
+if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
+    $statusRc -ne 0 -or $status -notmatch '(?im)^\s*Last Sync Error:\s*0\b' -or
+    $status -notmatch '(?im)^\s*Time Source Flags:\s*8\s*\(SignatureAuthenticated\s*\)') {{
+    Write-Output "KINGDOMS_INSTALLED_TIME_PENDING|source=$source|expected={contract['dc']}|source_rc=$sourceRc|status_rc=$statusRc"
+    exit 0
+}}
+"""
+            request = f"""
+    $type = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters' -Name Type -ErrorAction Stop).Type
+    if ($type -ine 'NT5DS' -or (Get-Service W32Time -ErrorAction Stop).Status -ne 'Running') {{
+        Write-Output 'KINGDOMS_INSTALLED_TIME_REDISCOVER_BLOCKED|policy_or_service'
+        exit 0
+    }}
+    $locator = @(& nltest.exe '/dsgetdc:{contract['domain']}' /timeserv /force 2>&1)
+    if ($LASTEXITCODE -ne 0) {{
+        Write-Output 'KINGDOMS_INSTALLED_TIME_REDISCOVER_BLOCKED|timeserv_locator'
+        exit 0
+    }}
+    $output = @(& w32tm.exe /resync /rediscover /nowait 2>&1)
+    $rc = $LASTEXITCODE
+    Write-Output "KINGDOMS_INSTALLED_TIME_REDISCOVER_REQUESTED|rc=$rc|detail=$($output -join ' ')"
+    exit 0
+"""
+            recovery_block = observe_block[:observe_block.index('    Write-Output "KINGDOMS_INSTALLED_TIME_PENDING|')] + request + '}\n'
+            if script.count(time_block) != 1:
+                Log.error('NORTH: installed member time probe contract mismatch')
+                return False
+            recovery_script = script.replace(time_block, recovery_block, 1)
+            script = script.replace(time_block, observe_block, 1)
+
         deadline = time.monotonic() + timeout
         last_error = None
+        time_failures = 0
+        recovery_attempted = False
         while time.monotonic() < deadline:
+            attempt_recovery = (north_member and time_failures >= 3
+                                and not recovery_attempted
+                                and deadline - time.monotonic() >= 45)
+            if attempt_recovery:
+                recovery_attempted = True
+                Log.info(f'NORTH: {machine} requesting one NT5DS rediscovery after time-only failures')
             try:
-                result = self._lab_winrm_session(host).run_ps(script)
+                result = self._lab_winrm_session(host).run_ps(
+                    recovery_script if attempt_recovery else script)
+                if north_member:
+                    output = result.std_out.decode(errors='replace').strip()
+                    markers = output.splitlines()
+                    if result.status_code == 0 and any(
+                        line.startswith('KINGDOMS_INSTALLED_TIME_PENDING|') for line in markers
+                    ):
+                        time_failures += 1
+                        last_error = output
+                        if time_failures == 1:
+                            Log.info(f'NORTH: {machine} {output}')
+                    else:
+                        time_failures = 0
+                    if attempt_recovery:
+                        Log.info(f'NORTH: {machine} rediscovery result: {output or result.std_err.decode(errors="replace").strip()}')
                 if (
                     result.status_code == 0
-                    and b'KINGDOMS_INSTALLED_AD_READY' in result.std_out
+                    and (b'KINGDOMS_INSTALLED_AD_READY' in result.std_out.splitlines()
+                         if north_member else b'KINGDOMS_INSTALLED_AD_READY' in result.std_out)
                 ):
                     Log.success(
                         f'GOAD Kingdoms: {machine} AD dependency readiness proven'
@@ -2148,7 +2221,10 @@ Write-Output 'KINGDOMS_INSTALLED_AD_READY'
                     or f'PowerShell status {result.status_code}'
                 )
             except Exception as exc:
+                time_failures = 0
                 last_error = exc
+                if attempt_recovery:
+                    Log.warning(f'NORTH: {machine} rediscovery outcome unknown; not replaying: {exc}')
             time.sleep(5)
 
         suffix = f': {last_error}' if last_error else ''
