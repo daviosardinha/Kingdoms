@@ -145,9 +145,12 @@ class ValidateCLIExitCodeTests(unittest.TestCase):
         current = Mock()
         console = SimpleNamespace(
             _nomad_provider=lambda require_instance: provider,
+            _prime_north_lifecycle_sudo=Mock(return_value=True),
             lab_manager=SimpleNamespace(get_current_instance=lambda: current)
         )
         self.assertTrue(self.validate(console))
+        console._prime_north_lifecycle_sudo.assert_called_once_with()
+        provider.validate_runtime.assert_called_once_with()
         current.set_status.assert_called_once_with("installed")
 
     def test_console_never_marks_ready_on_failure(self):
@@ -156,9 +159,25 @@ class ValidateCLIExitCodeTests(unittest.TestCase):
         current = Mock()
         console = SimpleNamespace(
             _nomad_provider=lambda require_instance: provider,
+            _prime_north_lifecycle_sudo=Mock(return_value=True),
             lab_manager=SimpleNamespace(get_current_instance=lambda: current)
         )
         self.assertFalse(self.validate(console))
+        console._prime_north_lifecycle_sudo.assert_called_once_with()
+        provider.validate_runtime.assert_called_once_with()
+        current.set_status.assert_not_called()
+
+    def test_console_never_validates_or_marks_ready_without_sudo(self):
+        provider = Mock()
+        current = Mock()
+        console = SimpleNamespace(
+            _nomad_provider=lambda require_instance: provider,
+            _prime_north_lifecycle_sudo=Mock(return_value=False),
+            lab_manager=SimpleNamespace(get_current_instance=lambda: current)
+        )
+        self.assertFalse(self.validate(console))
+        console._prime_north_lifecycle_sudo.assert_called_once_with()
+        provider.validate_runtime.assert_not_called()
         current.set_status.assert_not_called()
 
     def test_cli_success_and_failure_exit_codes(self):
