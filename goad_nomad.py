@@ -688,8 +688,10 @@ class GoadNomad(BaseGoad):
     def _prime_north_lifecycle_sudo(self):
         """Authenticate at the console boundary, never inside provider guards."""
         provider = self.lab_manager.get_current_instance_provider()
-        if (provider is None or getattr(provider, 'lab_name', None) != 'NORTH'
-                or not provider.is_goad_nomad_segmented()):
+        if provider is None or getattr(provider, 'lab_name', None) != 'NORTH':
+            return True
+        segmented = getattr(provider, 'is_goad_nomad_segmented', None)
+        if not callable(segmented) or not segmented():
             return True
 
         try:
