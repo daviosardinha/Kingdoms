@@ -41,7 +41,7 @@ class InstalledRouterTimeTests(unittest.TestCase):
         args = run.call_args.args[0]
         self.assertEqual(args[:2], ["bash", "/project/scripts/router-ssh.sh"])
         for token in ("systemctl is-active --quiet chrony", "chronyc waitsync 1 1 0 1",
-                      "chronyc tracking", "Normal", r"10\\.4\\.20\\.1:123"):
+                      "chronyc tracking", "Normal", r"10\.4\.20\.1:123"):
             self.assertIn(token, args[2])
         for token in ("makestep", "restart", "resync", "vmrun", "vagrant"):
             self.assertNotIn(token, args[2])
