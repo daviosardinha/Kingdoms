@@ -2126,6 +2126,11 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
             Log.error(f'GOAD Kingdoms: no installed-start AD contract for {machine}')
             return False
 
+        north_dc = (getattr(self, 'lab_name', None) == 'NORTH'
+                    and machine in ('GOAD-DC01', 'GOAD-DC02'))
+        if north_dc:
+            from goad.course1_dc_time_readiness import evaluate_dc_time
+
         if contract['kind'] == 'dc':
             expected_source = contract.get('expected_source')
             source_check = ''
@@ -2135,6 +2140,14 @@ $source = (& w32tm.exe /query /source 2>$null | Out-String).Trim().TrimEnd('.')
 if ($LASTEXITCODE -ne 0 -or $source -ine '{expected_source}') {{
     throw "W32Time source is '$source', expected {expected_source}"
 }}
+"""
+            if north_dc:
+                # Read native status after the existing AD checks. The host
+                # evaluates the complete snapshot, not merely its source name.
+                source_check = """
+$status = (& w32tm.exe /query /status /verbose 2>$null | Out-String)
+if ($LASTEXITCODE -ne 0) { throw 'W32Time status query failed' }
+Write-Output $status
 """
             script = f"""
 $ErrorActionPreference = 'Stop'
@@ -2267,11 +2280,22 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                         time_failures = 0
                     if attempt_recovery:
                         Log.info(f'NORTH: {machine} rediscovery result: {output or result.std_err.decode(errors="replace").strip()}')
-                if (
+                ready_marker = (
                     result.status_code == 0
                     and (b'KINGDOMS_INSTALLED_AD_READY' in result.std_out.splitlines()
-                         if north_member else b'KINGDOMS_INSTALLED_AD_READY' in result.std_out)
-                ):
+                         if north_member or north_dc else b'KINGDOMS_INSTALLED_AD_READY' in result.std_out)
+                )
+                if north_dc and ready_marker:
+                    quality = evaluate_dc_time(machine, result.std_out.decode(errors='replace'))
+                    if not quality.ready:
+                        detail = f'KINGDOMS_DC_TIME_PENDING|{quality.detail}'
+                        if detail != last_error:
+                            Log.info(f'NORTH: {machine} {detail}')
+                        last_error = detail
+                        time.sleep(5)
+                        continue
+                    Log.success(f'NORTH: {machine} KINGDOMS_DC_TIME_READY|{quality.detail}')
+                if ready_marker:
                     Log.success(
                         f'GOAD Kingdoms: {machine} AD dependency readiness proven'
                     )

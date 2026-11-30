@@ -77,12 +77,29 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertFalse(any("/resync" in s for s in scripts))
 
-    def test_other_profile_and_dc_unchanged(self):
-        for profile, machine in [("GOAD", "GOAD-SRV02"), ("NORTH", "GOAD-DC02")]:
+    def test_other_profile_unchanged(self):
+        for profile, machine in [("GOAD", "GOAD-SRV02"), ("GOAD", "GOAD-DC02")]:
             ok, scripts = self.run_probe([READY], profile, machine)
             self.assertTrue(ok)
             self.assertNotIn("KINGDOMS_INSTALLED_TIME_PENDING", scripts[0])
             self.assertNotIn("/resync", scripts[0])
+
+    def test_north_dc_status_must_converge_before_readiness(self):
+        from test_north_dc_time_readiness import HEALTHY
+        for machine, peer in (("GOAD-DC02", "kingslanding.sevenkingdoms.local"),
+                              ("GOAD-DC01", "10.4.20.1,0x8")):
+            status = HEALTHY.replace("kingslanding.sevenkingdoms.local", peer)
+            pending = status.replace("0.1706147", "16.0000000")
+            ok, scripts = self.run_probe([reply(pending), reply(status)], "NORTH", machine)
+            self.assertTrue(ok)
+            self.assertEqual(len(scripts), 2)
+            self.assertIn("/query /status /verbose", scripts[0])
+            self.assertNotIn("/resync", scripts[0])
+
+    def test_north_dc_marker_alone_is_not_time_readiness(self):
+        ok, scripts = self.run_probe([READY]*4, "NORTH", "GOAD-DC02", timeout=20)
+        self.assertFalse(ok)
+        self.assertEqual(len(scripts), 4)
 
 
 if __name__ == "__main__":
