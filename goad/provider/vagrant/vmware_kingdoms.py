@@ -2126,6 +2126,11 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
             Log.error(f'GOAD Kingdoms: no installed-start AD contract for {machine}')
             return False
 
+        north_dc = (getattr(self, 'lab_name', None) == 'NORTH'
+                    and machine in ('GOAD-DC01', 'GOAD-DC02'))
+        if north_dc:
+            from goad.course1_dc_time_readiness import evaluate_dc_time
+
         if contract['kind'] == 'dc':
             expected_source = contract.get('expected_source')
             source_check = ''
@@ -2135,6 +2140,14 @@ $source = (& w32tm.exe /query /source 2>$null | Out-String).Trim().TrimEnd('.')
 if ($LASTEXITCODE -ne 0 -or $source -ine '{expected_source}') {{
     throw "W32Time source is '$source', expected {expected_source}"
 }}
+"""
+            if north_dc:
+                # Read native status after the existing AD checks. The host
+                # evaluates the complete snapshot, not merely its source name.
+                source_check = """
+$status = (& w32tm.exe /query /status /verbose 2>$null | Out-String)
+if ($LASTEXITCODE -ne 0) { throw 'W32Time status query failed' }
+Write-Output $status
 """
             script = f"""
 $ErrorActionPreference = 'Stop'
@@ -2267,11 +2280,22 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                         time_failures = 0
                     if attempt_recovery:
                         Log.info(f'NORTH: {machine} rediscovery result: {output or result.std_err.decode(errors="replace").strip()}')
-                if (
+                ready_marker = (
                     result.status_code == 0
                     and (b'KINGDOMS_INSTALLED_AD_READY' in result.std_out.splitlines()
-                         if north_member else b'KINGDOMS_INSTALLED_AD_READY' in result.std_out)
-                ):
+                         if north_member or north_dc else b'KINGDOMS_INSTALLED_AD_READY' in result.std_out)
+                )
+                if north_dc and ready_marker:
+                    quality = evaluate_dc_time(machine, result.std_out.decode(errors='replace'))
+                    if not quality.ready:
+                        detail = f'KINGDOMS_DC_TIME_PENDING|{quality.detail}'
+                        if detail != last_error:
+                            Log.info(f'NORTH: {machine} {detail}')
+                        last_error = detail
+                        time.sleep(5)
+                        continue
+                    Log.success(f'NORTH: {machine} KINGDOMS_DC_TIME_READY|{quality.detail}')
+                if ready_marker:
                     Log.success(
                         f'GOAD Kingdoms: {machine} AD dependency readiness proven'
                     )
@@ -2323,6 +2347,9 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
 
         if vm_name == 'GOAD-ROUTER':
             return True
+
+        if self.lab_name == 'NORTH' and not self._wait_north_router_time_ready():
+            return False
 
         # Explicit dependency closure for cold starts. DC02 depends on the
         # forest-root PDC for time; NORTH members depend on DC02; SRV03 depends
@@ -2432,6 +2459,55 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             'order over local management; no NAT communicator used'
         )
         return True
+
+    def _wait_north_router_time_ready(self, timeout=120):
+        """Prove the installed router's existing NTP contract before Windows boot.
+
+        Reuse the fresh provisioner's one-second remaining-correction bound;
+        this is not a new root-dispersion threshold. No clock steps, resync,
+        service restart, network change or fallback time source.
+        """
+        ssh = self._script('router-ssh.sh')
+        if not ssh:
+            Log.error('NORTH: router time readiness controller unavailable')
+            return False
+        command = (
+            'sudo -n systemctl is-active --quiet chrony && '
+            'sudo -n env LC_ALL=C chronyc waitsync 1 1 0 1 && '
+            'tracking="$(sudo -n env LC_ALL=C chronyc tracking)" && '
+            'printf "%s\\n" "$tracking" && '
+            'printf "%s\\n" "$tracking" | '
+            'grep -Eq "^Leap status[[:space:]]*:[[:space:]]*Normal[[:space:]]*$" && '
+            'ss -lun | grep -Eq "10\\.4\\.20\\.1:123[[:space:]]"'
+        )
+        Log.info('NORTH: waiting for router chrony synchronization and PDC NTP listener')
+        deadline = time.monotonic() + timeout
+        last_error = 'no successful time authority probe'
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                result = subprocess.run(
+                    ['bash', ssh, command], env=self._provider_env(),
+                    check=False, capture_output=True, text=True,
+                    timeout=min(15, remaining),
+                )
+                if result.returncode == 0:
+                    Log.success('NORTH_ROUTER_TIME_READY: chrony synchronized; 10.4.20.1:123 listening')
+                    return True
+                last_error = (result.stderr.strip() or result.stdout.strip()
+                              or f'probe exit {result.returncode}')
+            except subprocess.TimeoutExpired:
+                last_error = 'router time probe timed out'
+            except OSError as exc:
+                Log.error(f'NORTH: router time probe unavailable: {exc}')
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(3, remaining))
+        Log.error(f'NORTH: router time authority not ready within {timeout}s: {last_error}')
+        return False
 
     def _bring_up_router(self):
         """Installed ranges use local power-on and deterministic management SSH.
