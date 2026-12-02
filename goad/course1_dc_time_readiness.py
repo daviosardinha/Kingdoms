@@ -12,6 +12,10 @@ from datetime import datetime
 import math
 
 
+# NORTH startup policy, not a vendor-mandated accuracy target.
+HOLD_MAX_PHASE_SECONDS = 1.0
+
+
 @dataclass(frozen=True)
 class DcTimeReadiness:
     ready: bool
@@ -122,12 +126,14 @@ def evaluate_dc_time(machine, status):
     if not 0 <= dispersion < 16:
         return pending("dispersion_saturated|" + detail)
     # HOLD is active phase correction (MS-W32T section 2.2.7), not
-    # oscillator holdover. The cold-start trace on 2026-11-30 shows healthy
-    # fresh samples and 23.558 ms residual phase while still in HOLD.
-    # Require tighter phase and sample freshness in HOLD; these are NORTH
-    # engineering acceptance limits, not vendor-mandated NTP limits.
+    # oscillator holdover. On 2026-12-02 DC01 received fresh valid samples
+    # while correcting +0.926998s to +0.111660s within the 300s budget.
+    # Requiring 100ms prevented startup despite active clock correction.
+    # A one-second bound is a NORTH engineering choice for AD startup,
+    # not a Windows guarantee or a high-accuracy time specification.
+    # Preserve the one-poll freshness and all common quality checks.
     if state == 1:
-        if abs(phase) > 0.1:
+        if abs(phase) > HOLD_MAX_PHASE_SECONDS:
             return pending("hold_phase_not_converged|" + detail)
         if age > poll:
             return pending("hold_sample_not_recent|" + detail)

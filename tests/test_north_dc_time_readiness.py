@@ -74,12 +74,49 @@ class DcTimeReadinessTests(unittest.TestCase):
 
     def test_hold_phase_limit_is_symmetric(self):
         status = HEALTHY.replace("2 (Sync)", "1 (Hold)")
-        for phase in ("0.1", "-0.1", "0.0"):
-            self.assertTrue(self.child(status.replace("0.0980832", phase)).ready)
-        for phase in ("0.100001", "-0.100001", "-0.285458"):
-            result = self.child(status.replace("0.0980832", phase))
-            self.assertFalse(result.ready)
-            self.assertIn("hold_phase_not_converged", result.detail)
+        for phase in ("1.0", "-1.0", "0.0", "0.100001", "-0.285458"):
+            with self.subTest(phase=phase):
+                result = self.child(status.replace("0.0980832", phase))
+                self.assertTrue(result.ready, result.detail)
+        for phase in ("1.000001", "-1.000001", "2.0", "-2.0"):
+            with self.subTest(phase=phase):
+                result = self.child(status.replace("0.0980832", phase))
+                self.assertFalse(result.ready)
+                self.assertIn("hold_phase_not_converged", result.detail)
+
+    def test_dec02_fresh_root_hold_trace_is_accepted(self):
+        # Reconstruct the reported fields, retaining the existing fixture
+        # for status fields not emitted in the lifecycle log.
+        root = (HEALTHY.replace("kingslanding.sevenkingdoms.local", "10.4.20.1,0x8")
+                .replace("2 (Sync)", "1 (Hold)"))
+        for phase, dispersion, age, poll in (
+            ("0.926998", "8.777042", "11.543", "6 (64s)"),
+            ("0.111660", "4.378828", "66.939", "7 (128s)"),
+        ):
+            with self.subTest(phase=phase):
+                status = (root.replace("0.0980832", phase)
+                          .replace("0.1706147", dispersion)
+                          .replace("71.4939711", age)
+                          .replace("8 (256s)", poll))
+                result = evaluate_dc_time("GOAD-DC01", status)
+                self.assertTrue(result.ready, result.detail)
+                self.assertIn("acceptance=hold_converging", result.detail)
+
+    def test_subsecond_hold_still_requires_quality_and_authentication(self):
+        status = (HEALTHY.replace("2 (Sync)", "1 (Hold)")
+                  .replace("0.0980832", "0.926998"))
+        self.assertTrue(self.child(status).ready)
+        for old, new, reason in (
+            ("71.4939711", "257", "hold_sample_not_recent"),
+            ("0.1706147", "16.000000", "dispersion_saturated"),
+            ("8 (SignatureAuthenticated )", "0 (None)", "domain_time_not_signature_authenticated"),
+            ("Last Sync Error: 0", "Last Sync Error: 1", "clock_not_synchronized"),
+            ("kingslanding.sevenkingdoms.local", "Local CMOS Clock", "source="),
+        ):
+            with self.subTest(reason=reason):
+                result = self.child(status.replace(old, new))
+                self.assertFalse(result.ready)
+                self.assertIn(reason, result.detail)
 
     def test_hold_requires_sample_within_one_poll(self):
         status = HEALTHY.replace("2 (Sync)", "1 (Hold)")
