@@ -12,14 +12,21 @@ class LocalAnsibleProvisionerCmd(Ansible):
 
     def _install_task_timing_env(self, playbook, attempt):
         profile = getattr(self, '_active_install_profile', None)
-        if profile is None or playbook != 'servers.yml':
+        if profile is None:
+            return None
+        if playbook == 'servers.yml':
+            stem, scope = 'servers', 'sql'
+        elif playbook == 'ad-members.yml' and self.lab_name == 'NORTH':
+            stem, scope = 'ad-members', 'ad-members'
+        else:
             return None
         # Per-subprocess environment: do not alter the operator's Ansible
         # configuration or leave a callback active in later console commands.
         env = os.environ.copy()
         env['GOAD_INSTALL_TASK_TIMINGS'] = str(
-            Path(profile['_path']).with_suffix(f'.servers-attempt-{attempt}.tasks.jsonl')
+            Path(profile['_path']).with_suffix(f'.{stem}-attempt-{attempt}.tasks.jsonl')
         )
+        env['GOAD_INSTALL_TASK_TIMING_SCOPE'] = scope
         return env
 
     def run_playbook(self, playbook, inventories, tries=3, timeout=30, playbook_path=None):

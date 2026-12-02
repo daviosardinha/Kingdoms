@@ -120,6 +120,32 @@ profile. No SQL provisioning/retry logic or global Ansible configuration changes
 See the [Ansible callback documentation](https://docs.ansible.com/projects/ansible/latest/plugins/callback.html)
 for how aggregate callbacks coexist with normal console output.
 
+### NORTH AD member task timings
+
+Profiled local NORTH installations also observe `ad-members.yml` in a separate
+file for each attempt:
+
+```text
+<attempt-id>.ad-members-attempt-<n>.tasks.jsonl
+```
+
+The existing aggregate callback is scoped to `member_server` and
+`commonwkstn` for these invocations. It records completed task names, host,
+outcome (including unreachable/failed) and elapsed seconds, not arguments or
+result bodies, and respects `no_log`. SQL timing behavior is unchanged.
+There is no change to domain joining, WinRM timeouts, retry limits, or VM
+lifecycle behavior. This measures task wall time, not individual TCP or
+WinRM sub-probes, and does not preserve rotating VMware logs.
+
+Motivation: on the December 1 NORTH installation, the member playbook took
+65m26s across three attempts. WS01 failed the last-boot-time verification
+(timeout 1500s, elapsed 1608s), then failed with a connection reset during
+network profile validation; the third attempt completed. CASTELBLACK passed
+on each attempt. The original VMware logs were rotated before inspection;
+the underlying transport failure is not established. This instrumentation
+is intended for a future controlled installation, not an already qualified
+fix for that failure.
+
 ### Bounded VMTools reporting repair
 
 During Windows installation readiness, host guest-IP queries now have individual

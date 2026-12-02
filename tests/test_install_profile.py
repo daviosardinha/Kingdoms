@@ -219,6 +219,29 @@ class AnsibleProfileTests(unittest.TestCase):
         self.assertGreaterEqual(saved['recorded_elapsed'], saved['ansible_elapsed'])
         self.ansible._finalize_provider_provisioning.assert_called_once()
 
+    def test_north_ad_member_attempts_have_separate_task_timing_scope(self):
+        self.ansible.lab_name = 'NORTH'
+        self.ansible.get_playbook_list.return_value = ['ad-members.yml', 'servers.yml']
+        self.ansible.command.run_ansible.side_effect = [False, True, True]
+        original_env = dict(os.environ)
+        self.assertTrue(self.ansible.run())
+        envs = [c.kwargs['env'] for c in self.ansible.command.run_ansible.call_args_list]
+        self.assertEqual([e['GOAD_INSTALL_TASK_TIMING_SCOPE'] for e in envs],
+                         ['ad-members', 'ad-members', 'sql'])
+        for e, suffix in zip(envs, ['.ad-members-attempt-1.tasks.jsonl',
+                                    '.ad-members-attempt-2.tasks.jsonl',
+                                    '.servers-attempt-1.tasks.jsonl']):
+            self.assertTrue(e['GOAD_INSTALL_TASK_TIMINGS'].endswith(suffix))
+        self.assertEqual(dict(os.environ), original_env)
+
+    def test_ad_member_timing_is_inert_outside_profiled_north_install(self):
+        self.ansible._active_install_profile = self.profile
+        self.assertIsNone(self.ansible._install_task_timing_env('ad-members.yml', 1))
+        self.ansible.lab_name = 'NORTH'
+        self.assertIsNone(self.ansible._install_task_timing_env('build.yml', 1))
+        self.ansible._active_install_profile = None
+        self.assertIsNone(self.ansible._install_task_timing_env('ad-members.yml', 1))
+
     def test_failed_retries_preserve_existing_limit_and_do_not_finalize(self):
         self.ansible.command.run_ansible.return_value = False
         self.assertFalse(self.ansible.run())
@@ -252,6 +275,72 @@ class AnsibleProfileTests(unittest.TestCase):
         before = Path(self.profile['_path']).read_text()
         self.assertTrue(self.ansible.run())
         self.assertEqual(Path(self.profile['_path']).read_text(), before)
+
+
+class MemberTimingCallbackTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / 'tasks.jsonl'
+
+        class Base:
+            def __init__(self):
+                self._display = Mock()
+
+        self.callback_class = load_class(
+            'ansible/callback_plugins/kingdoms_install_timing.py', 'CallbackModule',
+            {'CallbackBase': Base, 'os': os, 'Path': Path, 'time': time, 'json': json})
+        self.host = SimpleNamespace(get_name=lambda: 'ws01')
+
+    def callback(self, scope='ad-members'):
+        with patch.dict(os.environ, {'GOAD_INSTALL_TASK_TIMINGS': str(self.path),
+                                    'GOAD_INSTALL_TASK_TIMING_SCOPE': scope}):
+            return self.callback_class()
+
+    def task(self, role, no_log=False):
+        return SimpleNamespace(_uuid=role, no_log=no_log,
+                               _role=SimpleNamespace(get_name=lambda: role),
+                               get_name=lambda: role + ' : Reboot if needed')
+
+    def test_member_roles_record_outcomes_without_result_data(self):
+        callback = self.callback()
+        for role, finish in [('commonwkstn', callback.v2_runner_on_unreachable),
+                             ('member_server', callback.v2_runner_on_failed),
+                             ('mssql', callback.v2_runner_on_ok)]:
+            task = self.task(role)
+            callback.v2_runner_on_start(self.host, task)
+            result = SimpleNamespace(_host=self.host, _task=task,
+                                     _result={'msg': 'must not be recorded'})
+            finish(result)
+            finish(result)
+        rows = [json.loads(l) for l in self.path.read_text().splitlines()]
+        self.assertEqual([(r['role'], r['outcome']) for r in rows],
+                         [('commonwkstn', 'unreachable'), ('member_server', 'failed')])
+        self.assertTrue(all(set(r) == {'host', 'role', 'task', 'outcome', 'seconds'}
+                            for r in rows))
+
+    def test_no_log_and_unknown_scope_are_inert(self):
+        callback = self.callback()
+        task = self.task('commonwkstn', no_log=True)
+        callback.v2_runner_on_start(self.host, task)
+        callback.v2_runner_on_ok(SimpleNamespace(_host=self.host, _task=task, _result={}))
+        task = self.task('member_server')
+        callback.v2_runner_on_start(self.host, task)
+        callback.v2_runner_on_ok(SimpleNamespace(_host=self.host, _task=task,
+                                                _result={'_ansible_no_log': True}))
+        unknown = self.callback('invalid')
+        unknown.v2_runner_on_start(self.host, task)
+        unknown.v2_runner_on_ok(SimpleNamespace(_host=self.host, _task=task, _result={}))
+        self.assertFalse(self.path.exists())
+
+    def test_sql_scope_retains_original_role_filter(self):
+        callback = self.callback('sql')
+        for role in ('commonwkstn', 'mssql', 'mssql_ssms'):
+            task = self.task(role)
+            callback.v2_runner_on_start(self.host, task)
+            callback.v2_runner_on_ok(SimpleNamespace(_host=self.host, _task=task, _result={}))
+        rows = [json.loads(l) for l in self.path.read_text().splitlines()]
+        self.assertEqual([r['role'] for r in rows], ['mssql', 'mssql_ssms'])
 
 
 class ToolsReportingTests(unittest.TestCase):

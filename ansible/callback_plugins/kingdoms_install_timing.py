@@ -1,4 +1,4 @@
-"""Observe SQL setup tasks only when the installation profiler supplies a path."""
+"""Observe selected installation tasks only when the profiler supplies a path."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ from ansible.plugins.callback import CallbackBase
 DOCUMENTATION = r'''
 name: kingdoms_install_timing
 type: aggregate
-short_description: Record SQL installation task durations for KINGDOMS profiling
+short_description: Record selected KINGDOMS installation task durations
 description:
   - Inert unless GOAD_INSTALL_TASK_TIMINGS is set by a profiled local installation.
   - Records task names, hosts, outcomes and elapsed seconds, never task arguments or results.
@@ -28,6 +28,11 @@ class CallbackModule(CallbackBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._path = os.environ.get('GOAD_INSTALL_TASK_TIMINGS')
+        scope = os.environ.get('GOAD_INSTALL_TASK_TIMING_SCOPE', 'sql')
+        self._roles, self._label = {
+            'sql': (('mssql', 'mssql_ssms'), 'SQL setup'),
+            'ad-members': (('member_server', 'commonwkstn'), 'AD member setup'),
+        }.get(scope, ((), 'unknown'))
         self._pending = {}
         self._rows = []
 
@@ -35,7 +40,7 @@ class CallbackModule(CallbackBase):
         if not self._path or task.no_log or task._role is None:
             return
         role = task._role.get_name()
-        if role not in ('mssql', 'mssql_ssms'):
+        if role not in self._roles:
             return
         self._pending[(task._uuid, host.get_name())] = (
             time.monotonic(), role, task.get_name(),
@@ -87,7 +92,7 @@ class CallbackModule(CallbackBase):
 
     def v2_playbook_on_stats(self, stats):
         if self._rows and self._path:
-            self._display.display('KINGDOMS SQL setup task timings (slowest 10; may overlap across hosts):')
+            self._display.display(f'KINGDOMS {self._label} task timings (slowest 10; may overlap across hosts):')
             for row in sorted(self._rows, key=lambda item: item['seconds'], reverse=True)[:10]:
                 self._display.display(
                     f"  {row['seconds']:.1f}s | {row['host']} | {row['outcome']} | {row['task']}"
