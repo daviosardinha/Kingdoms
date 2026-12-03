@@ -1319,6 +1319,22 @@ enter_exercise_mode() {
 
     configure_windows_nat_exercise
 
+    if [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+        local NORTH_ISOLATED_READINESS=1
+        local vm replication_script output
+        replication_script="$(cat "${ROOT}/scripts/north-replication-readiness.ps1")"
+        echo "[*] Proving NORTH inbound replication after all isolation restarts"
+        for vm in "${DOMAIN_CONTROLLERS[@]}"; do
+            if ! output="$(north_guest_powershell_capture "${vm}" "${replication_script}" 120)"; then
+                printf '%s\n' "${output}" >&2
+                fail "${vm}: replication readiness not proven; no automatic replay"
+            fi
+            printf '%s\n' "${output}"
+            grep -Fxq 'KINGDOMS_NORTH_REPLICATION_READY' <<< "${output}" ||
+                fail "${vm}: replication readiness marker missing"
+        done
+    fi
+
     verify_persistent_state FALSE
 
     set_state exercise
