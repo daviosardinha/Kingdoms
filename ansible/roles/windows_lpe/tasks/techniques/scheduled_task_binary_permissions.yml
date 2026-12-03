@@ -48,7 +48,7 @@
       Write-Output 'WINDOWS_LPE_SCHEDULED_TASK_BINARY_PERMISSIONS=RESET'
   when: windows_lpe_action == 'reset'
 
-- name: Ensure Rickon can read the NORTH Topic 14 scheduled task
+- name: Ensure Rickon can inspect and start the NORTH Topic 14 scheduled task
   ansible.windows.win_powershell:
     script: |
       $ErrorActionPreference = 'Stop'
@@ -76,33 +76,45 @@
       $acl = [System.Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(7))
       if ($null -eq $acl.DiscretionaryAcl) { throw 'Unexpected task DACL' }
       $sid = ([System.Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([System.Security.Principal.SecurityIdentifier])
-      # The Task Scheduler API expands GENERIC_READ into the FR mask (0x00120089).
-      $aces = @($acl.DiscretionaryAcl | Where-Object {
-          $_ -is [System.Security.AccessControl.KnownAce] -and $_.SecurityIdentifier -eq $sid
-      })
-      if ($aces.Count -eq 0) {
-          if ($action -ne 'apply' -and -not $repair) { throw 'Rickon has no explicit task read access' }
-          $reader = [System.Security.AccessControl.CommonAce]::new(
+      # FILE_GENERIC_READ + FILE_GENERIC_EXECUTE. Neither grants write, delete or task configuration changes.
+      $readMask = [int]0x00120089
+      $desired = [int]0x001200A9
+      $indices = @()
+      for ($i = 0; $i -lt $acl.DiscretionaryAcl.Count; $i++) {
+          $ace = $acl.DiscretionaryAcl[$i]
+          if ($ace -is [System.Security.AccessControl.KnownAce] -and $ace.SecurityIdentifier -eq $sid) {
+              $indices += $i
+          }
+      }
+      if ($indices.Count -gt 1) { throw 'Ambiguous Rickon task ACEs; no change made' }
+      if ($indices.Count -eq 1) {
+          $old = $acl.DiscretionaryAcl[$indices[0]]
+          if ($old.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
+              ($old.AccessMask -ne $readMask -and $old.AccessMask -ne $desired)) {
+              throw 'Unexpected existing Rickon ACE; no change made'
+          }
+      }
+      if ($indices.Count -eq 0 -or $acl.DiscretionaryAcl[$indices[0]].AccessMask -eq $readMask) {
+          if ($action -ne 'apply' -and -not $repair) { throw 'Rickon lacks permitted task run rights' }
+          if ($indices.Count -eq 1) { $acl.DiscretionaryAcl.RemoveAce($indices[0]) }
+          $runner = [System.Security.AccessControl.CommonAce]::new(
               [System.Security.AccessControl.AceFlags]::None,
               [System.Security.AccessControl.AceQualifier]::AccessAllowed,
-              [int]0x00120089, $sid, $false, $null)
-          $acl.DiscretionaryAcl.InsertAce(0, $reader)
+              $desired, $sid, $false, $null)
+          $acl.DiscretionaryAcl.InsertAce(0, $runner)
           $task.SetSecurityDescriptor($acl.GetSddlForm([System.Security.AccessControl.AccessControlSections]::Access), 0)
           $Ansible.Changed = $true
-      } elseif ($aces.Count -ne 1 -or $aces[0].AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
-                $aces[0].AccessMask -ne [int]0x00120089) {
-          throw 'Unexpected existing Rickon ACE; refusing to alter permissions'
       }
       $updated = [System.Security.AccessControl.RawSecurityDescriptor]::new(
           $service.GetFolder('\').GetTask($name).GetSecurityDescriptor(7))
-      $read = @($updated.DiscretionaryAcl | Where-Object {
+      $granted = @($updated.DiscretionaryAcl | Where-Object {
           $_ -is [System.Security.AccessControl.KnownAce] -and
           $_.SecurityIdentifier -eq $sid -and
           $_.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessAllowed -and
-          $_.AccessMask -eq [int]0x00120089
+          $_.AccessMask -eq $desired
       })
-      if ($read.Count -ne 1) { throw 'Task read-only ACE verification failed' }
-      Write-Output 'NORTH_TOPIC14_TASK_READ_ACCESS=PASS'
+      if ($granted.Count -ne 1) { throw 'Task read/execute ACE verification failed' }
+      Write-Output 'NORTH_TOPIC14_TASK_READ_RUN_ACCESS=PASS'
   when:
     - windows_lpe_action == 'apply' or (windows_lpe_action == 'validate' and windows_lpe_validate_state == 'vulnerable')
 
