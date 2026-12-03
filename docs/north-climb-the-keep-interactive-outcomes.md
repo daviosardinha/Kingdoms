@@ -1,6 +1,6 @@
 # NORTH Climb the Keep: Topics 14-20 execution outcome gates
 
-Status: **source changes are pending live learner-session validation**. Do not merge this work to `main` based on a passing Ansible configuration marker alone.
+Status: **Topics 14 and 15 have learner-reported interactive SYSTEM proof. Topic 19 is newly developed and has not passed the live exploit and lifecycle gates.** Do not merge it to `main` based on static source checks alone.
 
 ## Operating contract
 
@@ -19,7 +19,7 @@ Status: **source changes are pending live learner-session validation**. Do not m
 | 16: Common Startup | Controlled logon autorun in the signing-in user's token; can affect another user if they later log on | Interactive CMD identifies **actual signing-in account**, not automatic SYSTEM | Documentation updated; multi-user outcome pending |
 | 17: HKLM Run | Modify machine-wide Run command to execute at logon | Interactive CMD identifies **actual signing-in account**, not automatic SYSTEM; restore original registry value | Documentation updated; live outcome pending |
 | 18: AlwaysInstallElevated | Execute a separately reviewed MSI custom action with an elevated token if both HKCU/HKLM policies allow | Genuine elevated custom-action process identity; no marker-only or log-only claim | **Blocked**: reviewed MSI fixture not established |
-| 19: SeBackupPrivilege | Use an appropriate backup-aware reader to access a file inaccessible through ordinary reads | Denied ordinary read + successful backup-aware read of a synthetic protected file | **Blocked**: protected sample and reader not qualified; not a SYSTEM-shell technique |
+| 19: SeRestorePrivilege | Enable Rickon's assigned restore right, use a constrained restore-aware write to overwrite a protected executable used by a SYSTEM task, then verify an interactive SYSTEM CMD | Ordinary write denied; restore write succeeds with protected ACL intact; independent SYSTEM CMD identity; restored bytes and ACL verified | **Candidate**: feature-branch source only; Windows runtime testing and cleanup regression pending |
 | 20: SeImpersonatePrivilege | Find an authenticated privileged impersonation token from a deliberate isolated fixture, then prove process identity | Verified token source, acquisition permissions and independent SYSTEM CMD token check | **Blocked**: privileged interaction and token-to-process chain not qualified |
 
 ## Scheduled-task implementation
@@ -41,3 +41,46 @@ The opt-in staging playbook is `ansible/north-kingdom-shell-pilot.yml`. It compi
 7. Only then mark the topic complete or promote source toward `main`.
 
 Do not assume Topics 16, 17 or 19 grant a SYSTEM token. Their educational value depends on demonstrating their actual Windows privilege boundary, not forcing an unrelated elevation.
+
+## Topic 19 release gate: SeRestorePrivilege
+
+The old SeBackupPrivilege implementation is retained only for an explicitly authorized retirement of an existing instance. The active technique catalog uses `serestore_privilege` in its place. While unqualified, it is listed as a candidate and intentionally excluded from the normal `full-lpe` profile.
+
+Relevant source paths:
+- `ansible/roles/windows_lpe/tasks/techniques/serestore_privilege.yml` controls the reversible LSA user right
+- `ansible/roles/windows_lpe/tasks/techniques/serestore_fixture.yml` provisions a protected executable, a benign SYSTEM scheduled task and a narrow Rickon task-execute ACE
+- `ansible/roles/windows_lpe/files/KingdomRestoreWrite.cs` has only two fixed-mode operations on the topic's exact executable path
+- `ansible/roles/settings/north_kingdom_shell/files/KingdomShell.cs` recognizes `KingdomRestoreTask.exe` as a SYSTEM-launched shell scenario
+- `ansible/north-topic19-retire-sebackup.yml` removes the old privilege only when the operator explicitly opts in and its original marker exists
+- `tests/test_north_serestore_source.py` checks the source contract without executing a payload
+
+### Source-only gate from Kali
+
+`python3 -m unittest discover -s tests -p 'test_north_serestore_source.py'`
+
+`ansible-playbook ansible/windows-lpe.yml --syntax-check`
+
+`ansible-playbook ansible/north-kingdom-shell-pilot.yml --syntax-check`
+
+`ansible-playbook ansible/north-topic19-retire-sebackup.yml --syntax-check`
+
+### Exact candidate operations
+
+All Windows actions must use the existing combined NORTH inventories and `ANSIBLE_CONFIG`. Keep the flag `windows_lpe_allow_candidate=true` and select exactly `serestore_privilege`. Never use a default full-lpe apply for this unqualified scenario.
+
+- Apply: `windows_lpe_action=apply`
+- Validate vulnerable state: `windows_lpe_action=validate`, `windows_lpe_validate_state=vulnerable`
+- Reset after original file restoration: `windows_lpe_action=reset`
+- Validate clean state: `windows_lpe_action=validate`, `windows_lpe_validate_state=clean`
+- Reapply for repeatability: `windows_lpe_action=apply` after verifying no name or file collisions
+
+The existing NORTH shell staging pilot must compile the updated `KingdomShell.cs` before learner exploitation. Topic 19's role compiles only the constrained writer and never executes it.
+
+### Mandatory live learner acceptance
+
+1. Confirm Rickon's new logon token contains SeRestorePrivilege, and the task and protected file are correctly scoped to NORTH WS01.
+2. Prove a normal Copy-Item to the protected executable is denied, while the parent directory and file retain protected read-only ACLs for ordinary users.
+3. Preserve a matching recovery copy; run the constrained writer with `--apply` and verify the resulting hash.
+4. Trigger the dedicated SYSTEM task under Rickon's rights and observe a *new* interactive CMD that reports `nt authority\system`.
+5. Close the SYSTEM CMD; invoke `--restore`, compare SHA256 and original ACL, and remove only the temporary recovery copy.
+6. Reset and validate clean, then reapply and validate vulnerable from a new or clean state. Observe the actual results before promoting the technique to implemented.
