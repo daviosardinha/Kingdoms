@@ -218,6 +218,13 @@
       if ($bytes.Length -lt 512 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) {
           throw 'Invalid staged shell PE'
       }
+      if ([Text.Encoding]::Unicode.GetString($bytes) -notmatch 'kingdomrestoretask') {
+          throw 'Staged shell lacks the new Topic 19 task handler; rebuild the NORTH shell pilot'
+      }
+      $helperBytes = [IO.File]::ReadAllBytes($helper)
+      if ($helperBytes.Length -lt 512 -or $helperBytes[0] -ne 77 -or $helperBytes[1] -ne 90) {
+          throw 'Invalid restore-aware writer PE'
+      }
       Write-Output 'NORTH_SERESTORE_PRIVILEGE_FIXTURE=VULNERABLE'
       Write-Output 'NORTH_SERESTORE_SHELL_STAGED=PASS'
   register: windows_lpe_serestore_fixture_vulnerable
