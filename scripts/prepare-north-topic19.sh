@@ -3,7 +3,7 @@
 # opt-in provisioning. Never runs the learner payload or starts scheduled tasks.
 set -Eeuo pipefail
 
-ACTION="$1"
+ACTION="${1:---check}"
 if [[ "$ACTION" != "--check" && "$ACTION" != "--apply" ]]; then
   printf 'Usage: %s [--check|--apply]\n' "$0" >&2
   exit 2
