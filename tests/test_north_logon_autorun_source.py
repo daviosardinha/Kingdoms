@@ -30,7 +30,7 @@ class NorthLogonAutorunSourceTests(unittest.TestCase):
         self.assertIn("marker_name: KingdomStartupAgent.cmd", self.defaults)
         self.assertIn("rem GOAD Kingdoms writable Startup folder training marker", self.startup)
         self.assertIn("exit /b 0", self.startup)
-        self.assertIn("SetAccessRule", self.startup)
+        self.assertIn("AddAccessRule", self.startup)
         self.assertIn("[System.Security.AccessControl.FileSystemRights]::Modify", self.startup)
 
     def test_topic16_validation_requires_full_modify_mask(self):
