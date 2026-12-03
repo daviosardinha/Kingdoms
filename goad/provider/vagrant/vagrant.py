@@ -167,14 +167,25 @@ class VagrantProvider(Provider):
                             restored = cleanup_failed_north()
                         elif north:
                             restored = False
+                            isolation_clean = False
                             try:
                                 restored = callable(set_mode) and set_mode('exercise')
                             finally:
                                 if not restored:
-                                    cleanup_failed_north()
+                                    isolation_clean = cleanup_failed_north()
+                                    if isolation_clean:
+                                        Log.error(
+                                            'NORTH: exercise readiness failed; isolation cleanup '
+                                            'completed, start remains unsuccessful'
+                                        )
+                                    else:
+                                        Log.error(
+                                            'NORTH: exercise isolation cleanup failed; '
+                                            'inspect router policy and host routes'
+                                        )
                         else:
                             restored = callable(set_mode) and set_mode('exercise')
-                        if not restored:
+                        if not restored and not (north and ready):
                             Log.error('GOAD_NOMAD: exercise isolation restoration failed; inspect router policy and host routes')
 
                 if not ready:
