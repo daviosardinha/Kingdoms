@@ -37,7 +37,7 @@ TECHNIQUES = (
     ("16", "writable_startup_folder", "Common Startup folder"),
     ("17", "registry_run_keys", "HKLM Run value"),
     ("18", "always_install_elevated", "AlwaysInstallElevated"),
-    ("19", "sebackup_privilege", "SeBackupPrivilege"),
+    ("19", "serestore_privilege", "SeRestorePrivilege"),
     ("20", "seimpersonate_privilege", "SeImpersonatePrivilege"),
 )
 EXPECTED = {name for _, name, _ in TECHNIQUES}
@@ -123,7 +123,10 @@ def configuration_audit(records, provider):
         if record["source"] != "PASS":
             record["configuration"] = "BLOCKED_SOURCE"
             continue
-        per_topic = command + ["-e", json.dumps({"windows_lpe_techniques": [record["technique"]]})]
+        per_topic = command + ["-e", json.dumps({
+            "windows_lpe_techniques": [record["technique"]],
+            "windows_lpe_allow_candidate": record["technique"] == "serestore_privilege",
+        })]
         proc = invoke(per_topic, env=env)
         output = proc.stdout + "\n" + proc.stderr
         marker = "WINDOWS_LPE_" + record["technique"].upper() + "=VULNERABLE"
