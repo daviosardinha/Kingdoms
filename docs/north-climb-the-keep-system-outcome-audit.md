@@ -19,7 +19,7 @@ A CONFIGURATION PASS means the expected lab object, permissions, trigger or Wind
 | 16 | Common Startup folder | Normally executes with the signing-in user, not SYSTEM. A SYSTEM claim requires a separate real privilege boundary. |
 | 17 | HKLM Run entry | Runs with the signing-in user, not automatically SYSTEM. Document a real validated elevation chain or teach the actual autorun impact. |
 | 18 | AlwaysInstallElevated | Both policy values can be present without any MSI running as SYSTEM. Needs tested controlled MSI and token proof. |
-| 19 | SeBackupPrivilege | An assigned backup right is not a SYSTEM token. Demonstrate backup-aware protected-file access, then separately validate any escalation. |
+| 19 | SeRestorePrivilege | Protected file and directory deny ordinary write. Rickon uses a restore-aware write to replace the executable referenced by a dedicated SYSTEM task. Require a newly observed interactive SYSTEM CMD, followed by hash and ACL restoration. Candidate pending live proof. |
 | 20 | SeImpersonatePrivilege | The privilege alone cannot impersonate SYSTEM. Need an actual privileged token source and independently verified result. |
 
 ## Important implementation distinctions
