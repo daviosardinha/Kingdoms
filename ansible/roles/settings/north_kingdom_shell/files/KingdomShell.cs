@@ -1,5 +1,5 @@
 // NORTH-only interactive SYSTEM CMD pilot.
-// Only WS01, only NORTH\rickon.stark, only three named course services and two scheduled-task executable names.
+// Only WS01, only NORTH\rickon.stark, only three named course services and three scheduled-task executable names.
 // No listener, credential collection, persistence or file proof output.
 using System;
 using System.IO;
@@ -176,7 +176,8 @@ public static class KingdomShell
         if (!String.Equals(Environment.MachineName, "WS01", StringComparison.OrdinalIgnoreCase) ||
             !WindowsIdentity.GetCurrent().IsSystem) return;
         string name = Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location).ToLowerInvariant();
-        if (name == "kingdomtaskbinary" || name == "kingdomtaskdirectory")
+        if (name == "kingdomtaskbinary" || name == "kingdomtaskdirectory" ||
+            name == "kingdomrestoretask")
         {
             RunFromTask();
             return;
