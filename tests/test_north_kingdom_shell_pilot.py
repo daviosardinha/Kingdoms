@@ -16,6 +16,31 @@ class ShellPilotTests(unittest.TestCase):
         for forbidden in ["System.Net", "TcpClient", "HttpClient", "schtasks",
                           "execution-proof.txt", "Register-ScheduledTask"]:
             self.assertNotIn(forbidden, s)
+    def test_scheduled_task_launcher_is_scoped(self):
+        src = SRC.read_text(encoding="utf-8")
+        self.assertIn('name == "kingdomtaskbinary"', src)
+        self.assertIn('name == "kingdomtaskdirectory"', src)
+        self.assertIn("RunFromTask();", src)
+        self.assertIn("WindowsIdentity.GetCurrent().IsSystem", src)
+        self.assertIn("RickonSession()", src)
+        self.assertIn("CreateProcessAsUser", src)
+        self.assertNotIn("TcpListener", src)
+        self.assertNotIn("execution-proof.txt", src)
+
+    def test_task_roles_use_read_execute_without_configuration_rights(self):
+        role = ROOT / "ansible/roles/windows_lpe/tasks/techniques"
+        for name, marker in (
+            ("scheduled_task_binary_permissions", "NORTH_TOPIC14_TASK_READ_RUN_ACCESS=PASS"),
+            ("scheduled_task_directory_permissions", "NORTH_TOPIC15_TASK_READ_RUN_ACCESS=PASS"),
+        ):
+            with self.subTest(name=name):
+                content = (role / (name + ".yml")).read_text(encoding="utf-8")
+                self.assertIn(marker, content)
+                self.assertIn("0x001200A9", content)
+                self.assertIn("SetSecurityDescriptor(", content)
+                self.assertIn("windows_lpe_action == 'validate'", content)
+                self.assertNotIn("sc.exe sdset", content)
+
     def test_pilot_is_opt_in(self):
         s = PLAY.read_text(encoding="utf-8")
         self.assertIn("north_kingdom_shell_pilot", s)
