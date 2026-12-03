@@ -16,8 +16,8 @@ A CONFIGURATION PASS means the expected lab object, permissions, trigger or Wind
 | 12 | Missing native DLL | NORTH WS01 configuration and recurring SYSTEM trigger passed, but PR #107 currently provides a proof log, not an interactive SYSTEM shell. |
 | 13 | PATH helper search | Lesson currently relies on a proof file and conditional execution; new interactive SYSTEM session is not verified. |
 | 14–15 | SYSTEM scheduled task file / directory | Prove task trigger, effective replacement rights and actual new process identity; source configuration alone insufficient. |
-| 16 | Common Startup folder | Normally executes with the signing-in user, not SYSTEM. A SYSTEM claim requires a separate real privilege boundary. |
-| 17 | HKLM Run entry | Runs with the signing-in user, not automatically SYSTEM. Document a real validated elevation chain or teach the actual autorun impact. |
+| 16 | Common Startup folder | Logon persistence validated as Rickon. A planted entry launches at a fresh sign-in in the signing-in user's token. This exercise is not SYSTEM LPE. |
+| 17 | HKLM Run entry | Logon persistence validated as Rickon. The attacker controls a machine-wide Run value that executes at new user sign-ins, not as SYSTEM by default. |
 | 18 | AlwaysInstallElevated | Both policy values can be present without any MSI running as SYSTEM. Needs tested controlled MSI and token proof. |
 | 19 | SeRestorePrivilege | Protected file and directory deny ordinary write. Rickon uses a restore-aware write to replace the executable referenced by a dedicated SYSTEM task. Require a newly observed interactive SYSTEM CMD, followed by hash and ACL restoration. Candidate pending live proof. |
 | 20 | SeImpersonatePrivilege | The privilege alone cannot impersonate SYSTEM. Need an actual privileged token source and independently verified result. |
