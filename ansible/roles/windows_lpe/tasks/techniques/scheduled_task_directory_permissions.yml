@@ -21,9 +21,26 @@
       "@
       Add-Type -TypeDefinition $source -Language CSharp -OutputAssembly $exe -OutputType ConsoleApplication
 
-      # Freeze the executable ACL before weakening only its containing directory.
+      # Keep the executable read/execute-only for learner groups. Removing
+      # inheritance without copying inherited ACEs avoids retaining an
+      # inherited Authenticated Users Modify rule from the lab root.
       $exeAcl = Get-Acl -LiteralPath $exe
-      $exeAcl.SetAccessRuleProtection($true, $true)
+      $exeAcl.SetAccessRuleProtection($true, $false)
+      foreach ($existing in @($exeAcl.Access)) {
+          $exeAcl.RemoveAccessRuleSpecific($existing) | Out-Null
+      }
+      foreach ($entry in @(
+          @{ Sid = 'S-1-5-18'; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl },
+          @{ Sid = 'S-1-5-32-544'; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl },
+          @{ Sid = 'S-1-5-32-545'; Rights = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute },
+          @{ Sid = 'S-1-5-11'; Rights = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute }
+      )) {
+          $principal = [System.Security.Principal.SecurityIdentifier]::new($entry.Sid)
+          $grant = [System.Security.AccessControl.FileSystemAccessRule]::new(
+              $principal, $entry.Rights,
+              [System.Security.AccessControl.AccessControlType]::Allow)
+          $exeAcl.AddAccessRule($grant) | Out-Null
+      }
       Set-Acl -LiteralPath $exe -AclObject $exeAcl
 
       $dirAcl = Get-Acl -LiteralPath $binDir
@@ -180,14 +197,21 @@
       }
       if (-not $dirRule) { throw 'BUILTIN\\Users lacks the intended create/delete-child access on the task directory' }
 
-      $binaryWriteRule = (Get-Acl -LiteralPath $exe).Access | Where-Object {
-          (Convert-IdentityToSid $_.IdentityReference) -eq $usersSid -and
+      $protectedFileAcl = Get-Acl -LiteralPath $exe
+      if (-not $protectedFileAcl.AreAccessRulesProtected) {
+          throw 'scheduled-task executable still inherits directory permissions'
+      }
+      $broadPrincipals = @('S-1-5-32-545', 'S-1-5-11', 'S-1-1-0')
+      $binaryWriteRule = $protectedFileAcl.Access | Where-Object {
+          (Convert-IdentityToSid $_.IdentityReference) -in $broadPrincipals -and
           $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
           (Test-WriteCapableRights $_.FileSystemRights)
       }
       if ($binaryWriteRule) {
-          $found = ($binaryWriteRule | ForEach-Object { $_.FileSystemRights.ToString() }) -join '; '
-          throw "task binary is directly writable by BUILTIN\\Users; collision rights=$found"
+          $found = ($binaryWriteRule | ForEach-Object {
+              "$($_.IdentityReference)=$($_.FileSystemRights)"
+          }) -join '; '
+          throw "task executable must not be directly writable by learner groups; found=$found"
       }
 
       Write-Output 'WINDOWS_LPE_SCHEDULED_TASK_DIRECTORY_PERMISSIONS=VULNERABLE'
