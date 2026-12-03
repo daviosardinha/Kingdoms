@@ -104,5 +104,67 @@ class GuestProbeTests(unittest.TestCase):
         self.assertNotIn("secret-value", str(err.exception))
 
 
+class ModeControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[1]
+        self.shell = (self.root / "scripts/lab-mode.sh").read_text()
+
+    def test_shell_syntax(self):
+        subprocess.run(["bash", "-n", str(self.root / "scripts/lab-mode.sh")], check=True)
+
+    def simulate_isolated_probe(self, profile, result):
+        start = self.shell.index("prove_isolated_guest_ready() (")
+        end = self.shell.index("\nconfigure_windows_nat_exercise()", start)
+        function = self.shell[start:end]
+        stubs = """
+set -euo pipefail
+GOAD_LAB_PROFILE="$1"
+vmx_for() { echo "/tmp/owned.vmx"; }
+get_start_connected() { echo FALSE; }
+fail() { echo "$*"; exit 1; }
+vmrun() { echo "VMRUN $*"; }
+wait_domain_member_ready() {
+    echo "MEMBER $* isolated=${NORTH_ISOLATED_READINESS:-0}"
+    if [[ "$2" == fail ]]; then fail "test readiness failure"; fi
+}
+"""
+        # Preserve the second argument inside the mocked member function.
+        stubs = stubs.replace('if [[ "$2" == fail ]]', 'if [[ "$PROBE_RESULT" == fail ]]')
+        stubs += '\nPROBE_RESULT="$2"\n'
+        return subprocess.run(
+            ["bash", "-c", stubs + function + "\nprove_isolated_guest_ready GOAD-SRV02 member\n",
+             "test", profile, result],
+            capture_output=True, text=True, timeout=5,
+        )
+
+    def test_north_does_not_connect_nat(self):
+        result = self.simulate_isolated_probe("NORTH", "pass")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("isolated=1", result.stdout)
+        self.assertNotIn("VMRUN", result.stdout)
+        self.assertIn("readiness proven", result.stdout)
+
+    def test_north_failed_probe_remains_failed(self):
+        result = self.simulate_isolated_probe("NORTH", "fail")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("readiness proven", result.stdout)
+        self.assertNotIn("VMRUN", result.stdout)
+
+    def test_legacy_goad_still_reconnects(self):
+        result = self.simulate_isolated_probe("GOAD", "pass")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("VMRUN -T ws connectNamedDevice", result.stdout)
+        self.assertIn("VMRUN -T ws disconnectNamedDevice", result.stdout)
+
+    def test_replication_gate_is_after_isolation_and_before_acceptance(self):
+        start = self.shell.index("enter_exercise_mode() {")
+        end = self.shell.index("\nenter_provisioning_mode()", start)
+        transition = self.shell[start:end]
+        self.assertLess(transition.index("configure_windows_nat_exercise"),
+                        transition.index("KINGDOMS_NORTH_REPLICATION_READY"))
+        self.assertLess(transition.index("KINGDOMS_NORTH_REPLICATION_READY"),
+                        transition.index("set_state exercise"))
+
+
 if __name__ == "__main__":
     unittest.main()
