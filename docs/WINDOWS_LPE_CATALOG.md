@@ -36,14 +36,14 @@ Candidate techniques require an exact `windows_lpe_techniques` selection plus `w
 | `hardcoded_application_credentials` | Credentials | **Implemented** | Readable application config contains a local-admin service credential |
 | `stored_runas_credentials` | Credentials | **Implemented** | Rickon's Credential Manager stores a RunAs-compatible Interactive Logon credential for a dedicated local administrator |
 | `stored_winlogon_credentials` | Credentials / Registry | **Implemented** | Plaintext Winlogon DefaultPassword for a dedicated local administrator |
-| `sebackup_privilege` | User rights | **Implemented** | `NORTH\\rickon.stark` receives SeBackupPrivilege through a scoped LSA account-right assignment |
+| `serestore_privilege` | User rights / Protected file | **Candidate** | `NORTH\\rickon.stark` receives SeRestorePrivilege and can test a constrained restore-aware write against a protected SYSTEM task executable. Full learner and lifecycle validation pending |
 | `seimpersonate_privilege` | User rights / Tokens | **Implemented** | `NORTH\\rickon.stark` receives SeImpersonatePrivilege through a scoped LSA account-right assignment |
 | `writable_program_directory` | Filesystem / Services | **Implemented** | Protected LocalSystem service binary is replaceable through writable Program Files directory rights |
 | `insecure_service_registry` | Registry / Services | **Implemented** | Users can alter a custom registry value consumed by a LocalSystem service as an executable path |
 
-The deterministic core is exactly 20 techniques. Patch/build-dependent kernel CVEs are optional and are not part of the core catalog.
+The curriculum lists 20 techniques. Currently 19 remain implemented, and the replacement SeRestorePrivilege topic is a source-ready Candidate pending live WS01 verification. Patch/build-dependent kernel CVEs are outside this catalog.
 
-## Full 20-technique promotion checkpoint
+## Historical 20-technique promotion checkpoint (September 2026)
 
 On **2026-09-03**, the complete WS01 catalog passed the full reversible runtime gate from an origin-synced checkout:
 
@@ -60,7 +60,7 @@ source gate
 
 The final runtime state was deliberately left with all 20 techniques **APPLIED / VULNERABLE** for training. The final vulnerable-state batch completed with `unreachable=0` and `failed=0`, and the post-cycle WS01 baseline confirmed the domain secure channel, Rickon rights, RDP/WinRM reachability, UAC, Windows Firewall, Defender, and Windows evaluation grace remained healthy.
 
-No deterministic technique remains Candidate or Planned.
+Historical checkpoint only. The new SeRestorePrivilege replacement is currently Candidate and is excluded from the standard full-lpe profile until independently validated.
 
 ## Compatibility notes
 
@@ -80,6 +80,6 @@ All resets remain scoped to their own artifacts/accounts/services/settings and d
 - **20 techniques Implemented**;
 - **0 Candidate**;
 - **0 Planned**;
-- all 20 scenarios currently live on WS01 for training;
+- the September 2026 20-scenario set was previously live on WS01 for training. The new Topic 19 candidate is not yet a qualified replacement;
 - normal scenario profiles can now be used without candidate opt-in;
 - Defender, UAC and Windows Firewall are not globally weakened.
