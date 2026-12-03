@@ -40,14 +40,16 @@ windows_lpe_catalog:
   - hardcoded_application_credentials
   - stored_runas_credentials
   - stored_winlogon_credentials
-  - sebackup_privilege
+  - serestore_privilege
   - seimpersonate_privilege
   - writable_program_directory
   - insecure_service_registry
 
-# All 20 deterministic WS01 LPE techniques passed the full reversible runtime
-# gate on 2026-09-03 from origin-synced source. No technique remains Candidate.
-windows_lpe_candidate_techniques: []
+# NORTH historical scenarios previously completed fixture lifecycle testing.
+# SeRestorePrivilege is a new candidate until its real learner-context escalation,
+# original-file restoration and full apply/reset gates pass on NORTH WS01.
+windows_lpe_candidate_techniques:
+  - serestore_privilege
 
 windows_lpe_implemented_techniques:
   - unquoted_service_path
@@ -66,7 +68,6 @@ windows_lpe_implemented_techniques:
   - hardcoded_application_credentials
   - stored_runas_credentials
   - stored_winlogon_credentials
-  - sebackup_privilege
   - seimpersonate_privilege
   - writable_program_directory
   - insecure_service_registry
@@ -92,7 +93,7 @@ windows_lpe_profiles:
     - writable_startup_folder
     - insecure_service_registry
   token-abuse:
-    - sebackup_privilege
+    - serestore_privilege
     - seimpersonate_privilege
   mixed:
     - unquoted_service_path
@@ -101,7 +102,7 @@ windows_lpe_profiles:
     - scheduled_task_binary_permissions
     - hardcoded_application_credentials
     - seimpersonate_privilege
-  full-lpe: "{{ windows_lpe_catalog }}"
+  full-lpe: "{{ windows_lpe_implemented_techniques }}"
 
 windows_lpe_unquoted_service_path:
   service_name: KingdomUpdaterSvc
@@ -209,11 +210,11 @@ windows_lpe_stored_winlogon_credentials:
   root: 'C:\Kingdom LPE\Winlogon Credentials'
   backup_file: 'C:\Kingdom LPE\Winlogon Credentials\winlogon-backup.json'
 
-windows_lpe_sebackup_privilege:
+windows_lpe_serestore_privilege:
   target_account: 'NORTH\rickon.stark'
-  right: SeBackupPrivilege
-  root: 'C:\Kingdom LPE\User Rights\SeBackupPrivilege'
-  state_file: 'C:\Kingdom LPE\User Rights\SeBackupPrivilege\state.json'
+  right: SeRestorePrivilege
+  root: 'C:\Kingdom LPE\User Rights\SeRestorePrivilege'
+  state_file: 'C:\Kingdom LPE\User Rights\SeRestorePrivilege\state.json'
 
 windows_lpe_seimpersonate_privilege:
   target_account: 'NORTH\rickon.stark'
