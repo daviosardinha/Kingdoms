@@ -1,0 +1,43 @@
+---
+# Explicit one-time retirement of the superseded Topic 19 assignment.
+# Never run from a general NORTH/full-lpe lifecycle action.
+- name: NORTH WS01 | retire legacy Topic 19 backup privilege
+  hosts: ws01
+  gather_facts: false
+  vars:
+    windows_lpe_action: reset
+    windows_lpe_sebackup_privilege:
+      target_account: 'NORTH\rickon.stark'
+      right: SeBackupPrivilege
+      root: 'C:\Kingdom LPE\User Rights\SeBackupPrivilege'
+      state_file: 'C:\Kingdom LPE\User Rights\SeBackupPrivilege\state.json'
+  tasks:
+    - name: Require explicit operator authorization
+      ansible.builtin.assert:
+        that:
+          - north_retire_backup_confirm | default(false) | bool
+        fail_msg: 'Pass north_retire_backup_confirm=true to authorize legacy topic retirement.'
+
+    - name: Verify the exact NORTH WS01 target
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $computer = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              -not $computer.PartOfDomain -or
+              $computer.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'Refusing legacy privilege retirement outside NORTH WS01'
+          }
+          $Ansible.Changed = $false
+          Write-Output 'NORTH_LEGACY_BACKUP_TARGET=PASS'
+
+    - name: Check legacy scenario ownership marker
+      ansible.windows.win_stat:
+        path: 'C:\Kingdom LPE\User Rights\SeBackupPrivilege\state.json'
+      register: north_legacy_backup_state
+
+    - name: Retire only previously applied NORTH backup privilege
+      ansible.builtin.include_role:
+        name: windows_lpe
+        tasks_from: techniques/sebackup_privilege.yml
+      when: north_legacy_backup_state.stat.exists
