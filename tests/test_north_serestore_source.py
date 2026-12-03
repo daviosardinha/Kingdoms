@@ -65,7 +65,7 @@ class NorthSeRestoreSourceTests(unittest.TestCase):
                 self.assertIn(marker, src)
         self.assertIn("Get-FileHash -LiteralPath $exe -Algorithm SHA256", src)
         self.assertIn("Unregister-ScheduledTask", src)
-        self.assertIn("refusing reset", src)
+        self.assertIn("refusing cleanup", src)
         self.assertNotIn("schtasks.exe /run", src)
         self.assertNotIn("Start-Process", src)
 
