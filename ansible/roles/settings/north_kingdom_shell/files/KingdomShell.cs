@@ -1,5 +1,5 @@
 // NORTH-only interactive SYSTEM CMD pilot.
-// Only WS01, only NORTH\rickon.stark, only the three named course services.
+// Only WS01, only NORTH\rickon.stark, only three named course services and two scheduled-task executable names.
 // No listener, credential collection, persistence or file proof output.
 using System;
 using System.IO;
