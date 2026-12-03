@@ -28,14 +28,20 @@ switch ($env:COMPUTERNAME) {
 $peerDN = "CN=NTDS Settings,CN=$peerName,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,$root"
 
 function Read-ExpectedReplication {
-    $rows = @(Get-ADReplicationPartnerMetadata -Target $dest -Scope Server -Partition '*' -PartnerType Inbound -ErrorAction Stop)
-    if ($rows.Count -ne $partitions.Count) {
-        throw 'Unexpected inbound replication roster'
-    }
+    # On the live Server 2019 DCs, the wildcard query omitted the
+    # ForestDnsZones application partition although repadmin reported it.
+    # Query the exact expected naming contexts individually. Do not waive
+    # any expected partition or silently accept additional partners.
     foreach ($nc in $partitions) {
-        $match = @($rows | Where-Object { $_.Partition -ieq $nc -and $_.Partner -ieq $peerDN })
-        if ($match.Count -ne 1) { throw "Unexpected replication partner or partition: $nc" }
-        $row = $match[0]
+        $rows = @(Get-ADReplicationPartnerMetadata -Target $dest -Scope Server -Partition $nc -PartnerType Inbound -ErrorAction Stop)
+        if ($rows.Count -ne 1) {
+            throw "Unexpected inbound replication roster: partition=$nc count=$($rows.Count) expected=1"
+        }
+        $row = $rows[0]
+        if ($row.Partition -ine $nc -or $row.Partner -ine $peerDN -or
+            $row.Server -ine $dest -or [string]$row.PartnerType -ine 'Inbound') {
+            throw "Unexpected replication endpoint or partition: $nc"
+        }
         if ($null -eq $row.LastReplicationResult -or
             $null -eq $row.ConsecutiveReplicationFailures -or
             $null -eq $row.LastReplicationSuccess -or
