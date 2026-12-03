@@ -25,30 +25,60 @@ switch ($env:COMPUTERNAME) {
     }
     default { throw 'Unexpected NORTH replication destination' }
 }
-$peerDN = "CN=NTDS Settings,CN=$peerName,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,$root"
-
+# Repadmin exposes application partitions which ADWS metadata omitted on
+# both live NORTH DCs. Read only the local destination, never forest-wide.
 function Read-ExpectedReplication {
-    # On the live Server 2019 DCs, the wildcard query omitted the
-    # ForestDnsZones application partition although repadmin reported it.
-    # Query the exact expected naming contexts individually. Do not waive
-    # any expected partition or silently accept additional partners.
+    $raw = @(& repadmin.exe /showrepl $dest /csv)
+    if ($LASTEXITCODE -ne 0) { throw 'Repadmin inbound replication query failed' }
+    $lines = @($raw | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($lines.Count -lt 2 -or $lines[0] -notmatch '^"?showrepl_COLUMNS"?,') {
+        throw 'Missing repadmin CSV header'
+    }
+    # Accept added columns in newer Windows builds, but require named fields.
+    $rows = @($lines | ConvertFrom-Csv -ErrorAction Stop)
+    if ($rows.Count -ne $partitions.Count) {
+        throw "Unexpected inbound replication roster: count=$($rows.Count) expected=$($partitions.Count)"
+    }
+    $required = @('showrepl_COLUMNS','Destination DSA Site','Destination DSA',
+        'Naming Context','Source DSA Site','Source DSA','Transport Type',
+        'Number of Failures','Last Success Time','Last Failure Status')
+    foreach ($column in $required) {
+        if ($column -notin $rows[0].PSObject.Properties.Name) {
+            throw "Missing replication CSV column: $column"
+        }
+    }
     foreach ($nc in $partitions) {
-        $rows = @(Get-ADReplicationPartnerMetadata -Target $dest -Scope Server -Partition $nc -PartnerType Inbound -ErrorAction Stop)
-        if ($rows.Count -ne 1) {
-            throw "Unexpected inbound replication roster: partition=$nc count=$($rows.Count) expected=1"
+        $match = @($rows | Where-Object { $_.'Naming Context' -ieq $nc })
+        if ($match.Count -ne 1) { throw "Missing or duplicate replication partition: $nc" }
+        $row = $match[0]
+        if ($row.showrepl_COLUMNS -ine 'showrepl_INFO' -or
+            $row.'Destination DSA' -ine $env:COMPUTERNAME -or
+            $row.'Source DSA' -ine $peerName -or
+            $row.'Destination DSA Site' -ine 'Default-First-Site-Name' -or
+            $row.'Source DSA Site' -ine 'Default-First-Site-Name' -or
+            $row.'Transport Type' -ine 'RPC') {
+            throw "Unexpected replication endpoint or transport: $nc"
         }
-        $row = $rows[0]
-        if ($row.Partition -ine $nc -or $row.Partner -ine $peerDN -or
-            $row.Server -ine $dest -or [string]$row.PartnerType -ine 'Inbound') {
-            throw "Unexpected replication endpoint or partition: $nc"
+        $failures = 0
+        if (-not [int]::TryParse([string]$row.'Number of Failures', [ref]$failures) -or $failures -lt 0) {
+            throw "Invalid replication failure count: $nc"
         }
-        if ($null -eq $row.LastReplicationResult -or
-            $null -eq $row.ConsecutiveReplicationFailures -or
-            $null -eq $row.LastReplicationSuccess -or
-            $row.LastReplicationSuccess -le [datetime]'2000-01-01') {
+        $status = [string]$row.'Last Failure Status'
+        if ($status -notmatch '^\s*(\d+)(?:\s|:|\(|$)') {
+            throw "Invalid replication failure status: $nc"
+        }
+        $code = [long]$Matches[1]
+        $lastSuccess = [datetime]::MinValue
+        if (-not [datetime]::TryParse([string]$row.'Last Success Time', [ref]$lastSuccess) -or
+            $lastSuccess -le [datetime]'2000-01-01') {
             throw "Incomplete prior replication evidence: $nc"
         }
-        $row
+        [PSCustomObject]@{
+            Partition = $nc
+            LastReplicationResult = $code
+            ConsecutiveReplicationFailures = $failures
+            LastReplicationSuccess = $lastSuccess
+        }
     }
 }
 
