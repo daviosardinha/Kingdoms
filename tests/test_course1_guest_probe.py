@@ -5,6 +5,7 @@ No VMware host, running VM, guest credentials or network changes required.
 import base64
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -122,7 +123,7 @@ GOAD_LAB_PROFILE="$1"
 vmx_for() { echo "/tmp/owned.vmx"; }
 get_start_connected() { echo FALSE; }
 fail() { echo "$*"; exit 1; }
-vmrun() { echo "VMRUN $*"; }
+vmrun() { printf 'VMRUN %s\n' "$*" >> "$TRACE"; }
 wait_domain_member_ready() {
     echo "MEMBER $* isolated=${NORTH_ISOLATED_READINESS:-0}"
     if [[ "$2" == fail ]]; then fail "test readiness failure"; fi
@@ -131,11 +132,17 @@ wait_domain_member_ready() {
         # Preserve the second argument inside the mocked member function.
         stubs = stubs.replace('if [[ "$2" == fail ]]', 'if [[ "$PROBE_RESULT" == fail ]]')
         stubs += '\nPROBE_RESULT="$2"\n'
-        return subprocess.run(
-            ["bash", "-c", stubs + function + "\nprove_isolated_guest_ready GOAD-SRV02 member\n",
-             "test", profile, result],
-            capture_output=True, text=True, timeout=5,
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "trace"
+            stubs += '\nTRACE="$3"\n'
+            process = subprocess.run(
+                ["bash", "-c", stubs + function + "\nprove_isolated_guest_ready GOAD-SRV02 member\n",
+                 "test", profile, result, str(trace)],
+                capture_output=True, text=True, timeout=5,
+            )
+            if trace.exists():
+                process.stdout += trace.read_text()
+            return process
 
     def test_north_does_not_connect_nat(self):
         result = self.simulate_isolated_probe("NORTH", "pass")
