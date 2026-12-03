@@ -64,6 +64,76 @@
       Write-Output 'WINDOWS_LPE_SCHEDULED_TASK_DIRECTORY_PERMISSIONS=RESET'
   when: windows_lpe_action == 'reset'
 
+- name: Ensure Rickon can inspect and start the NORTH Topic 15 scheduled task
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $action = '{{ windows_lpe_action }}'
+      $repair = '{{ windows_lpe_topic15_repair_task_access | default(false) | bool | ternary("true", "false") }}' -eq 'true'
+      if ($repair -and '{{ windows_lpe_techniques | join(",") }}' -ne 'scheduled_task_directory_permissions') {
+          throw 'Topic 15 repair requires exactly scheduled_task_directory_permissions'
+      }
+      $machine = Get-CimInstance Win32_ComputerSystem
+      if ($machine.Name -ine 'WS01' -or -not $machine.PartOfDomain -or $machine.Domain -ine 'north.sevenkingdoms.local') {
+          throw 'Topic 15 task access is restricted to NORTH WS01'
+      }
+      $name = '{{ windows_lpe_scheduled_task_directory_permissions.task_name }}'
+      $exe = '{{ windows_lpe_scheduled_task_directory_permissions.executable }}'
+      $definition = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+      if ($definition.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$' -or
+          @($definition.Actions).Count -ne 1 -or
+          $definition.Actions[0].Execute.Trim('"') -ine $exe) {
+          throw 'Unexpected task principal or executable; no permissions changed'
+      }
+      $service = New-Object -ComObject Schedule.Service
+      $service.Connect()
+      $task = $service.GetFolder('\').GetTask($name)
+      $acl = [System.Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(7))
+      if ($null -eq $acl.DiscretionaryAcl) { throw 'Unexpected task DACL' }
+      $sid = ([System.Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([System.Security.Principal.SecurityIdentifier])
+      # FILE_GENERIC_READ + FILE_GENERIC_EXECUTE. Neither grants write, delete or task configuration changes.
+      $readMask = [int]0x00120089
+      $desired = [int]0x001200A9
+      $indices = @()
+      for ($i = 0; $i -lt $acl.DiscretionaryAcl.Count; $i++) {
+          $ace = $acl.DiscretionaryAcl[$i]
+          if ($ace -is [System.Security.AccessControl.KnownAce] -and $ace.SecurityIdentifier -eq $sid) {
+              $indices += $i
+          }
+      }
+      if ($indices.Count -gt 1) { throw 'Ambiguous Rickon task ACEs; no change made' }
+      if ($indices.Count -eq 1) {
+          $old = $acl.DiscretionaryAcl[$indices[0]]
+          if ($old.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
+              ($old.AccessMask -ne $readMask -and $old.AccessMask -ne $desired)) {
+              throw 'Unexpected existing Rickon ACE; no change made'
+          }
+      }
+      if ($indices.Count -eq 0 -or $acl.DiscretionaryAcl[$indices[0]].AccessMask -eq $readMask) {
+          if ($action -ne 'apply' -and -not $repair) { throw 'Rickon lacks permitted task run rights' }
+          if ($indices.Count -eq 1) { $acl.DiscretionaryAcl.RemoveAce($indices[0]) }
+          $runner = [System.Security.AccessControl.CommonAce]::new(
+              [System.Security.AccessControl.AceFlags]::None,
+              [System.Security.AccessControl.AceQualifier]::AccessAllowed,
+              $desired, $sid, $false, $null)
+          $acl.DiscretionaryAcl.InsertAce(0, $runner)
+          $task.SetSecurityDescriptor($acl.GetSddlForm([System.Security.AccessControl.AccessControlSections]::Access), 0)
+          $Ansible.Changed = $true
+      }
+      $updated = [System.Security.AccessControl.RawSecurityDescriptor]::new(
+          $service.GetFolder('\').GetTask($name).GetSecurityDescriptor(7))
+      $granted = @($updated.DiscretionaryAcl | Where-Object {
+          $_ -is [System.Security.AccessControl.KnownAce] -and
+          $_.SecurityIdentifier -eq $sid -and
+          $_.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessAllowed -and
+          $_.AccessMask -eq $desired
+      })
+      if ($granted.Count -ne 1) { throw 'Task read/execute ACE verification failed' }
+      Write-Output 'NORTH_TOPIC15_TASK_READ_RUN_ACCESS=PASS'
+  when:
+    - windows_lpe_action == 'apply' or (windows_lpe_action == 'validate' and windows_lpe_validate_state == 'vulnerable')
+
 - name: Validate vulnerable scheduled task directory permissions state
   ansible.windows.win_powershell:
     script: |
