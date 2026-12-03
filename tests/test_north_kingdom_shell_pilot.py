@@ -44,7 +44,10 @@ class ShellPilotTests(unittest.TestCase):
     def test_pilot_is_opt_in(self):
         s = PLAY.read_text(encoding="utf-8")
         self.assertIn("north_kingdom_shell_pilot", s)
-        self.assertIn("domain_name == 'NORTH'", s)
+        self.assertIn("hosts: ws01", s)
+        self.assertIn("north.sevenkingdoms.local", s)
+        self.assertIn("NORTH_SHELL_PILOT_TARGET=PASS", s)
+        self.assertNotIn("domain_name == 'NORTH'", s)
         self.assertIn("inventory_hostname == 'ws01'", s)
         self.assertIn("NORTH_SHELL_PILOT_READY", s)
         self.assertNotIn("sc.exe start", s)
