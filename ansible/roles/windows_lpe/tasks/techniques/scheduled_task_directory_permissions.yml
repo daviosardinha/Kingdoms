@@ -151,6 +151,73 @@
   when:
     - windows_lpe_action == 'apply' or (windows_lpe_action == 'validate' and windows_lpe_validate_state == 'vulnerable')
 
+- name: Repair NORTH Topic 15 protected task executable ACL without resetting the fixture
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if ('{{ windows_lpe_techniques | join(",") }}' -ne 'scheduled_task_directory_permissions') {
+          throw 'Topic 15 ACL repair requires exactly scheduled_task_directory_permissions'
+      }
+      $computer = Get-CimInstance Win32_ComputerSystem
+      if ($computer.Name -ine 'WS01' -or -not $computer.PartOfDomain -or
+          $computer.Domain -ine 'north.sevenkingdoms.local') {
+          throw 'Refusing Topic 15 repair outside NORTH WS01'
+      }
+      $name = '{{ windows_lpe_scheduled_task_directory_permissions.task_name }}'
+      $exe = '{{ windows_lpe_scheduled_task_directory_permissions.executable }}'
+      $task = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+      if ($task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$' -or
+          @($task.Actions).Count -ne 1 -or
+          $task.Actions[0].Execute.Trim('"') -ine $exe) {
+          throw 'Unexpected Topic 15 task definition; refusing ACL repair'
+      }
+      if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+          throw 'Original task executable missing; refusing ACL repair'
+      }
+      $acl = Get-Acl -LiteralPath $exe
+      # Repair only a staged scenario executable; do not silently modify
+      # a shell replacement if the learner has already begun exploitation.
+      $shell = 'C:\Users\Public\Documents\KingdomShell.exe'
+      if ((Test-Path -LiteralPath $shell -PathType Leaf) -and
+          (Get-FileHash -LiteralPath $shell).Hash -eq (Get-FileHash -LiteralPath $exe).Hash) {
+          throw 'Task executable matches the staged learner shell; restore the original before ACL repair'
+      }
+      $acl.SetAccessRuleProtection($true, $false)
+      foreach ($existing in @($acl.Access)) {
+          $acl.RemoveAccessRuleSpecific($existing) | Out-Null
+      }
+      foreach ($entry in @(
+          @{ Sid = 'S-1-5-18'; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl },
+          @{ Sid = 'S-1-5-32-544'; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl },
+          @{ Sid = 'S-1-5-32-545'; Rights = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute },
+          @{ Sid = 'S-1-5-11'; Rights = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute }
+      )) {
+          $principal = [System.Security.Principal.SecurityIdentifier]::new($entry.Sid)
+          $grant = [System.Security.AccessControl.FileSystemAccessRule]::new(
+              $principal, $entry.Rights,
+              [System.Security.AccessControl.AccessControlType]::Allow)
+          $acl.AddAccessRule($grant) | Out-Null
+      }
+      Set-Acl -LiteralPath $exe -AclObject $acl
+      $after = Get-Acl -LiteralPath $exe
+      if (-not $after.AreAccessRulesProtected) { throw 'Topic 15 file ACL protection not applied' }
+      foreach ($ace in $after.Access) {
+          try { $sid = $ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }
+          catch { continue }
+          if ($sid -in @('S-1-5-32-545','S-1-5-11','S-1-1-0') -and
+              $ace.AccessControlType -eq 'Allow' -and
+              ($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::WriteData) -ne 0) {
+              throw "Topic 15 direct write still present: $sid $($ace.FileSystemRights)"
+          }
+      }
+      $Ansible.Changed = $true
+      Write-Output 'NORTH_TOPIC15_PROTECTED_BINARY_ACL=PASS'
+  when:
+    - windows_lpe_action == 'validate'
+    - windows_lpe_validate_state == 'vulnerable'
+    - windows_lpe_topic15_repair_protected_binary_acl | default(false) | bool
+
 - name: Validate vulnerable scheduled task directory permissions state
   ansible.windows.win_powershell:
     script: |
