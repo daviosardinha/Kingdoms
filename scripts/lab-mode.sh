@@ -604,6 +604,12 @@ POWERSHELL
 
         if [[ "${marker}" == KINGDOMS_DC_TIME_NOT_READY\|* ]]; then
             last_state="${marker#KINGDOMS_DC_TIME_NOT_READY|}"
+        elif [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+            # A missing marker can be an identity, guest execution or output
+            # contract failure. Do not mislabel it as a WinRM network failure.
+            local detail
+            detail="$(printf '%.400s' "${output}" | tr '\r\n' ' ')"
+            last_state="reason=guest_probe|detail=${detail:-no readiness marker}"
         else
             last_state="reason=transport"
         fi
@@ -983,6 +989,12 @@ POWERSHELL
 
         if [[ "${marker}" == KINGDOMS_MEMBER_NOT_READY\|* ]]; then
             last_state="${marker#KINGDOMS_MEMBER_NOT_READY|}"
+        elif [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+            # A missing marker can be an identity, guest execution or output
+            # contract failure. Do not mislabel it as a WinRM network failure.
+            local detail
+            detail="$(printf '%.400s' "${output}" | tr '\r\n' ' ')"
+            last_state="reason=guest_probe|detail=${detail:-no readiness marker}"
         else
             last_state="reason=transport"
         fi
