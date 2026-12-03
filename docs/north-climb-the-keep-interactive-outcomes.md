@@ -16,8 +16,8 @@ Status: **Topics 14 and 15 have learner-reported interactive SYSTEM proof. Topic
 | --- | --- | --- | --- |
 | 14: SYSTEM scheduled task binary | Directly replace task action executable, request task run and launch separate SYSTEM CMD in Rickon's RDP session | Student-side task read + run; executable Modify; new CMD `whoami` shows `nt authority\system`; restore hash + ACL | Source prepared; live test pending |
 | 15: SYSTEM scheduled task directory | Delete protected child via directory delete-child rights, replace it and request SYSTEM task run | Confirm protected original ACL and writable parent; new CMD `whoami` shows SYSTEM; restore hash + protected ACL | Source prepared; live test pending |
-| 16: Common Startup | Controlled logon autorun in the signing-in user's token; can affect another user if they later log on | Interactive CMD identifies **actual signing-in account**, not automatic SYSTEM | Documentation updated; multi-user outcome pending |
-| 17: HKLM Run | Modify machine-wide Run command to execute at logon | Interactive CMD identifies **actual signing-in account**, not automatic SYSTEM; restore original registry value | Documentation updated; live outcome pending |
+| 16: Common Startup | Establish logon persistence through a writable common Startup entry | Learner observed fresh logon CMD as `NORTH\rickon.stark`, then removed planted entry | **Persistence demonstrated**; not SYSTEM privilege escalation |
+| 17: HKLM Run | Establish logon persistence by hijacking a machine-wide Run value | Learner observed fresh logon CMD as `NORTH\rickon.stark`; original Run value restored | **Persistence demonstrated**; final temporary-file cleanup evidence to confirm |
 | 18: AlwaysInstallElevated | Execute a separately reviewed MSI custom action with an elevated token if both HKCU/HKLM policies allow | Genuine elevated custom-action process identity; no marker-only or log-only claim | **Blocked**: reviewed MSI fixture not established |
 | 19: SeRestorePrivilege | Enable Rickon's assigned restore right, use a constrained restore-aware write to overwrite a protected executable used by a SYSTEM task, then verify an interactive SYSTEM CMD | Ordinary write denied; restore write succeeds with protected ACL intact; independent SYSTEM CMD identity; restored bytes and ACL verified | **Candidate**: feature-branch source only; Windows runtime testing and cleanup regression pending |
 | 20: SeImpersonatePrivilege | Find an authenticated privileged impersonation token from a deliberate isolated fixture, then prove process identity | Verified token source, acquisition permissions and independent SYSTEM CMD token check | **Blocked**: privileged interaction and token-to-process chain not qualified |
@@ -40,7 +40,7 @@ The opt-in staging playbook is `ansible/north-kingdom-shell-pilot.yml`. It compi
 6. Close the SYSTEM CMD; restore original bytes and compare SHA256 and ACL; rerun the exercise to prove repeatability.
 7. Only then mark the topic complete or promote source toward `main`.
 
-Do not assume Topics 16, 17 or 19 grant a SYSTEM token. Their educational value depends on demonstrating their actual Windows privilege boundary, not forcing an unrelated elevation.
+Topics 16 and 17 demonstrate logon persistence rather than privilege escalation. Topic 19 is designed as a real SYSTEM escalation and must pass independent runtime and restoration proof before promotion.
 
 ## Topic 19 release gate: SeRestorePrivilege
 
