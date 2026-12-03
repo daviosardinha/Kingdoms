@@ -155,11 +155,32 @@ public static class KingdomShell
             });
         }
     }
+    // Scheduled tasks are ordinary processes, not Windows services. Reuse the
+    // established NORTH RDP-session shell launcher without ServiceBase.Run.
+    static void RunFromTask()
+    {
+        for (int attempt = 0; attempt < 120; attempt++)
+        {
+            int session = RickonSession();
+            if (session >= 0)
+            {
+                if (!ExistingShell(session)) Spawn(session);
+                return;
+            }
+            Thread.Sleep(1000);
+        }
+    }
+
     public static void Main()
     {
         if (!String.Equals(Environment.MachineName, "WS01", StringComparison.OrdinalIgnoreCase) ||
             !WindowsIdentity.GetCurrent().IsSystem) return;
         string name = Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location).ToLowerInvariant();
+        if (name == "kingdomtaskbinary" || name == "kingdomtaskdirectory")
+        {
+            RunFromTask();
+            return;
+        }
         string service;
         switch (name)
         {
