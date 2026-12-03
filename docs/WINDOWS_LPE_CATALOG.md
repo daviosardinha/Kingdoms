@@ -1,6 +1,6 @@
 # Kingdoms — Windows Local Privilege Escalation Catalog
 
-This document tracks the deterministic Windows local-privilege-escalation curriculum for **GOAD-WS01**.
+This document tracks the deterministic Windows privilege-escalation and logon-persistence exercises for **GOAD-WS01**.
 
 The starting identity is the existing domain user `NORTH\\rickon.stark`. The workstation must remain domain joined, reachable through NORTH, and protected by UAC, Windows Firewall, and Defender unless a specific scenario intentionally changes a narrowly scoped object.
 
@@ -27,8 +27,8 @@ Candidate techniques require an exact `windows_lpe_techniques` selection plus `w
 | `service_dll_hijacking` | Services / DLL | **Implemented** | Privileged service loads a missing DLL from a writable location |
 | `path_search_order_hijacking` | Services / PATH | **Implemented** | Users-writable PATH preemption directory before protected helper |
 | `always_install_elevated` | Policy / Registry | **Implemented** | Machine plus Rickon user installer policy pair, with previous values preserved |
-| `registry_run_keys` | Registry / Autoruns | **Implemented** | HKLM Run value exists while BUILTIN\\Users can change values on the Run key; prior ACL/value are snapshotted |
-| `writable_startup_folder` | Startup | **Implemented** | Common Startup folder grants BUILTIN\\Users Modify; original ACL and marker state are preserved for reset |
+| `registry_run_keys` | Registry / Logon Persistence | **Implemented** | A standard user can hijack HKLM Run; the observed process follows the signing-in user's token, not automatic SYSTEM |
+| `writable_startup_folder` | Startup / Logon Persistence | **Implemented** | Common Startup Modify permission allows logon persistence in the signing-in user's token, not direct SYSTEM LPE |
 | `scheduled_task_binary_permissions` | Scheduled tasks | **Implemented** | SYSTEM startup task executable directly modifiable by Users |
 | `scheduled_task_directory_permissions` | Scheduled tasks | **Implemented** | SYSTEM startup task executable replaceable through directory rights |
 | `unattend_credentials` | Credentials | **Implemented** | Readable Panther answer-file credential for a local administrator |
@@ -41,7 +41,7 @@ Candidate techniques require an exact `windows_lpe_techniques` selection plus `w
 | `writable_program_directory` | Filesystem / Services | **Implemented** | Protected LocalSystem service binary is replaceable through writable Program Files directory rights |
 | `insecure_service_registry` | Registry / Services | **Implemented** | Users can alter a custom registry value consumed by a LocalSystem service as an executable path |
 
-The curriculum lists 20 techniques. Currently 19 remain implemented, and the replacement SeRestorePrivilege topic is a source-ready Candidate pending live WS01 verification. Patch/build-dependent kernel CVEs are outside this catalog.
+The curriculum lists 20 exercises, including two logon-persistence scenarios. Currently 19 fixtures remain implemented, and the replacement SeRestorePrivilege topic is a source-ready Candidate pending live WS01 verification. Patch/build-dependent kernel CVEs are outside this catalog.
 
 ## Historical 20-technique promotion checkpoint (September 2026)
 
