@@ -93,8 +93,10 @@ def capture(provider, machine, script, timeout, *, isolated=False):
     paths = []
 
     def op(name, *args):
-        return _command(auth + [name, str(vmx), *map(str, args)],
-                        min(30, deadline - time.monotonic()))
+        remaining = deadline - time.monotonic()
+        # The existing one-shot NT5DS repair may legitimately run for 60s.
+        limit = remaining if name == "runProgramInGuest" else min(15, remaining)
+        return _command(auth + [name, str(vmx), *map(str, args)], limit)
 
     def checked(name, *args):
         result = op(name, *args)
