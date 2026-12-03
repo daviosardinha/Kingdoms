@@ -41,6 +41,15 @@ class ShellPilotTests(unittest.TestCase):
                 self.assertIn("windows_lpe_action == 'validate'", content)
                 self.assertNotIn("sc.exe sdset", content)
 
+    def test_topic15_protected_file_acl_is_really_directory_only(self):
+        src = (ROOT / "ansible/roles/windows_lpe/tasks/techniques/scheduled_task_directory_permissions.yml").read_text(encoding="utf-8")
+        self.assertIn("SetAccessRuleProtection($true, $false)", src)
+        self.assertNotIn("SetAccessRuleProtection($true, $true)", src)
+        self.assertIn("windows_lpe_topic15_repair_protected_binary_acl", src)
+        self.assertIn("NORTH_TOPIC15_PROTECTED_BINARY_ACL=PASS", src)
+        self.assertIn("S-1-5-11", src)
+        self.assertIn("task executable must not be directly writable by learner groups", src)
+
     def test_pilot_is_opt_in(self):
         s = PLAY.read_text(encoding="utf-8")
         self.assertIn("north_kingdom_shell_pilot", s)
