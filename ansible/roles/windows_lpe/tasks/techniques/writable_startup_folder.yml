@@ -81,7 +81,7 @@
       $writable = $false
       foreach ($rule in (Get-Acl -LiteralPath $startup).Access) {
           try { $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]) } catch { continue }
-          if ($sid -eq $usersSid -and $rule.AccessControlType -eq 'Allow' -and (($rule.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Modify) -ne 0)) {
+          if ($sid -eq $usersSid -and $rule.AccessControlType -eq 'Allow' -and (($rule.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Modify) -eq [System.Security.AccessControl.FileSystemRights]::Modify)) {
               $writable = $true
               break
           }
