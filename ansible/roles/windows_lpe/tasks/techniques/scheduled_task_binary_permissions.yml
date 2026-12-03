@@ -76,6 +76,7 @@
       $acl = [System.Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(7))
       if ($null -eq $acl.DiscretionaryAcl) { throw 'Unexpected task DACL' }
       $sid = ([System.Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([System.Security.Principal.SecurityIdentifier])
+      # The Task Scheduler API expands GENERIC_READ into the FR mask (0x00120089).
       $aces = @($acl.DiscretionaryAcl | Where-Object {
           $_ -is [System.Security.AccessControl.KnownAce] -and $_.SecurityIdentifier -eq $sid
       })
@@ -84,12 +85,12 @@
           $reader = [System.Security.AccessControl.CommonAce]::new(
               [System.Security.AccessControl.AceFlags]::None,
               [System.Security.AccessControl.AceQualifier]::AccessAllowed,
-              [int]::MinValue, $sid, $false, $null)
+              [int]0x00120089, $sid, $false, $null)
           $acl.DiscretionaryAcl.InsertAce(0, $reader)
-          $task.SetSecurityDescriptor($acl.GetSddlForm([System.Security.AccessControl.AccessControlSections]::All), 0)
+          $task.SetSecurityDescriptor($acl.GetSddlForm([System.Security.AccessControl.AccessControlSections]::Access), 0)
           $Ansible.Changed = $true
       } elseif ($aces.Count -ne 1 -or $aces[0].AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
-                $aces[0].AccessMask -ne [int]::MinValue) {
+                $aces[0].AccessMask -ne [int]0x00120089) {
           throw 'Unexpected existing Rickon ACE; refusing to alter permissions'
       }
       $updated = [System.Security.AccessControl.RawSecurityDescriptor]::new(
@@ -98,7 +99,7 @@
           $_ -is [System.Security.AccessControl.KnownAce] -and
           $_.SecurityIdentifier -eq $sid -and
           $_.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessAllowed -and
-          $_.AccessMask -eq [int]::MinValue
+          $_.AccessMask -eq [int]0x00120089
       })
       if ($read.Count -ne 1) { throw 'Task read-only ACE verification failed' }
       Write-Output 'NORTH_TOPIC14_TASK_READ_ACCESS=PASS'
