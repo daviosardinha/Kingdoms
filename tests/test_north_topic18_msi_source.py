@@ -123,7 +123,7 @@ class NorthTopic18Tests(unittest.TestCase):
             self.assertIn(marker, self.play)
         self.assertNotIn("Start-Process", self.play)
         self.assertNotIn("msiexec.exe /i", self.play)
-        self.assertIn("before", "before")  # Ensure test runner itself remains side-effect-free
+        self.assertNotIn("Start-ScheduledTask", self.play)
 
     def test_policy_is_real_and_source_exposes_missing_msi_as_gate(self):
         self.assertIn("New-ItemProperty -LiteralPath $machinePath -Name AlwaysInstallElevated -Value 1", self.policy)
