@@ -17,9 +17,9 @@ import tempfile
 
 PRODUCT_CODE = "{7C20A4C1-3B68-4C6D-B6A1-E12FCA0418D1}"
 ACTION = "LaunchKingdomMsiProof"
-PAYLOAD_KEY = "KingdomMsiPayload"
+PAYLOAD_FILE_KEY = "KingdomMsiPayloadFile"
 ARG = "--kingdoms-msi-proof"
-EXPECTED_TYPE = 3074  # EXE from Binary + deferred + no impersonation
+EXPECTED_TYPE = 3090  # Installed EXE file (18) + deferred (1024) + no impersonation (2048)
 
 
 def sha(path):
@@ -55,8 +55,8 @@ def verify(msi):
     if not Path(msi).is_file() or Path(msi).stat().st_size < 4096:
         raise RuntimeError("Invalid or missing MSI package")
     require_row(msi, "CustomAction", {0: ACTION, 1: str(EXPECTED_TYPE),
-                                       2: PAYLOAD_KEY, 3: ARG})
-    require_row(msi, "Binary", {0: PAYLOAD_KEY})
+                                       2: PAYLOAD_FILE_KEY, 3: ARG})
+    require_row(msi, "File", {0: PAYLOAD_FILE_KEY})
     require_row(msi, "Property", {0: "ALLUSERS", 1: "1"})
     require_row(msi, "Property", {0: "ProductCode", 1: PRODUCT_CODE})
     require_row(msi, "InstallExecuteSequence", {0: ACTION,
@@ -106,7 +106,7 @@ def main():
         raise RuntimeError("Embedded payload is not a PE executable")
     wxs = args.wxs.read_text(encoding="utf-8")
     for marker in ('Impersonate="no"', 'Execute="deferred"', 'Return="check"',
-                   'BinaryKey="KingdomMsiPayload"', ARG, "perMachine"):
+                   'FileKey="KingdomMsiPayloadFile"', ARG, "perMachine"):
         if marker not in wxs:
             raise RuntimeError("WiX proof source missing: " + marker)
 
@@ -127,7 +127,7 @@ def main():
             any(old.get(key) != value for key, value in inspected.items())):
             raise RuntimeError("Cached MSI differs from reviewed source, payload or custom-action manifest")
         print("NORTH_TOPIC18_MSI_BUILD=CACHED_PASS")
-        print("NORTH_TOPIC18_CUSTOM_ACTION_TYPE=3074")
+        print("NORTH_TOPIC18_CUSTOM_ACTION_TYPE=3090")
         print("NORTH_TOPIC18_MSI_SHA256=" + old["msi_sha256"])
         return
     with tempfile.TemporaryDirectory(prefix="north-msi-", dir=str(args.output.parent)) as tmp:
@@ -150,7 +150,7 @@ def main():
     }
     args.manifest.write_text(json.dumps(final, indent=2) + "\n", encoding="utf-8")
     print("NORTH_TOPIC18_MSI_BUILD=PASS")
-    print("NORTH_TOPIC18_CUSTOM_ACTION_TYPE=3074")
+    print("NORTH_TOPIC18_CUSTOM_ACTION_TYPE=3090")
     print("NORTH_TOPIC18_MSI_SHA256=" + digest)
 
 
