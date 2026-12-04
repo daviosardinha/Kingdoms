@@ -18,7 +18,7 @@ A CONFIGURATION PASS means the expected lab object, permissions, trigger or Wind
 | 14–15 | SYSTEM scheduled task file / directory | Prove task trigger, effective replacement rights and actual new process identity; source configuration alone insufficient. |
 | 16 | Common Startup folder | Logon persistence validated as Rickon. A planted entry launches at a fresh sign-in in the signing-in user's token. This exercise is not SYSTEM LPE. |
 | 17 | HKLM Run entry | Logon persistence validated as Rickon. The attacker controls a machine-wide Run value that executes at new user sign-ins, not as SYSTEM by default. |
-| 18 | AlwaysInstallElevated | Both policy values can be present without any MSI running as SYSTEM. Needs tested controlled MSI and token proof. |
+| 18 | AlwaysInstallElevated | Confirmed non-admin Rickon installation of reviewed Type 3090 MSI, successful SYSTEM custom action, independently observed fresh SYSTEM CMD (repeat PID 3992), uninstall and clean staging. Requires both HKLM/HKCU policies enabled. |
 | 19 | SeRestorePrivilege | Protected file and directory deny ordinary write. Rickon uses a restore-aware write to replace the executable referenced by a dedicated SYSTEM task. Require a newly observed interactive SYSTEM CMD, followed by hash and ACL restoration. Candidate pending live proof. |
 | 20 | SeImpersonatePrivilege | The privilege alone cannot impersonate SYSTEM. Need an actual privileged token source and independently verified result. |
 
