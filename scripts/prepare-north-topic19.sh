@@ -33,6 +33,7 @@ echo '=== NORTH Topic 19: source regression ==='
 (
   cd "$FIX"
   python3 -m unittest discover -s tests -p 'test_north_serestore_source.py'
+  python3 -m unittest discover -s tests -p 'test_north_kingdom_shell_pilot.py'
 )
 
 echo '=== NORTH Topic 19: syntax gates ==='
