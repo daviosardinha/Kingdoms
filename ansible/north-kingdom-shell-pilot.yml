@@ -46,7 +46,8 @@
           }
           $sourceText = Get-Content -LiteralPath $sourcePath -Raw
           if ($sourceText -notmatch 'name\s*==\s*"kingdomrestoretask"' -or
-              $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem') {
+              $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem' -or
+              $sourceText -notmatch '\-\-kingdoms-msi-proof') {
               throw 'NORTH shell source is missing the scoped Topic 19 handler or SYSTEM gate'
           }
           $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
@@ -55,9 +56,10 @@
           if (Test-Path -LiteralPath $manifest -PathType Leaf) {
               try {
                   $current = Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-                  $manifestValid = $current.schema_version -eq 1 -and
+                  $manifestValid = $current.schema_version -eq 2 -and
                       $current.source_sha256 -eq $sourceHash -and
                       $current.task_handler -eq 'kingdomrestoretask' -and
+                      $current.msi_mode -eq '--kingdoms-msi-proof' -and
                       $current.destination -ieq $destination -and
                       (Test-Path -LiteralPath $destination -PathType Leaf) -and
                       $current.binary_sha256 -eq (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
@@ -81,11 +83,12 @@
                   Copy-Item -LiteralPath $temporary -Destination $destination -Force -ErrorAction Stop
                   $compiledHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
                   [pscustomobject]@{
-                      schema_version = 1
+                      schema_version = 2
                       source_sha256 = $sourceHash
                       binary_sha256 = $compiledHash
                       destination = $destination
                       task_handler = 'kingdomrestoretask'
+                      msi_mode = '--kingdoms-msi-proof'
                   } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8 -ErrorAction Stop
                   $Ansible.Changed = $true
                   Write-Output 'NORTH_SHELL_PILOT_REBUILT=PASS'
@@ -113,8 +116,10 @@
           $sourceText = Get-Content -LiteralPath $sourcePath -Raw -ErrorAction Stop
           if ($sourceText -notmatch 'name\s*==\s*"kingdomrestoretask"' -or
               $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem' -or
-              $built.schema_version -ne 1 -or
+              $sourceText -notmatch '\-\-kingdoms-msi-proof' -or
+              $built.schema_version -ne 2 -or
               $built.task_handler -ne 'kingdomrestoretask' -or
+              $built.msi_mode -ne '--kingdoms-msi-proof' -or
               $built.destination -ine $path -or
               $built.source_sha256 -ne (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -or
               $built.binary_sha256 -ne (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) {
