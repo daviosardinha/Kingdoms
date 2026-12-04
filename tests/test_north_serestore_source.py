@@ -95,6 +95,22 @@ class NorthSeRestoreSourceTests(unittest.TestCase):
         for old in ("kingdomtaskbinary", "kingdomtaskdirectory", "KingdomBinarySvc"):
             self.assertIn(old, src)
 
+    def test_topic19_uses_build_manifest_not_raw_binary_search(self):
+        fixture = self.fixture
+        for marker in (
+            "KingdomShell.build.json",
+            "source_sha256",
+            "binary_sha256",
+            "task_handler",
+            "Get-FileHash -LiteralPath $sourcePath",
+            "Get-FileHash -LiteralPath $shell",
+            "Staged NORTH shell source or PE differs from the verified build manifest",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, fixture)
+        self.assertNotIn("[Text.Encoding]::Unicode.GetString($bytes)", fixture)
+        self.assertIn('if ($sourceText -notmatch \'name\\s*==\\s*"kingdomrestoretask"\'', fixture)
+
     def test_retirement_is_separate_and_opt_in(self):
         self.assertIn("north_retire_backup_confirm", self.retire)
         self.assertIn("north.sevenkingdoms.local", self.retire)
