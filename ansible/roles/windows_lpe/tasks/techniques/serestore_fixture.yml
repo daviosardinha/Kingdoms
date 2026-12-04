@@ -226,12 +226,14 @@
       }
       $sourceText = Get-Content -LiteralPath $sourcePath -Raw -ErrorAction Stop
       if ($sourceText -notmatch 'name\s*==\s*"kingdomrestoretask"' -or
-          $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem') {
+          $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem' -or
+          $sourceText -notmatch '\-\-kingdoms-msi-proof') {
           throw 'Staged NORTH shell source lacks the scoped Topic 19 handler or SYSTEM gate'
       }
       $build = Get-Content -LiteralPath $buildManifest -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-      if ($build.schema_version -ne 1 -or
+      if ($build.schema_version -ne 2 -or
           $build.task_handler -ne 'kingdomrestoretask' -or
+          $build.msi_mode -ne '--kingdoms-msi-proof' -or
           $build.destination -ine $shell -or
           $build.source_sha256 -ne (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -or
           $build.binary_sha256 -ne (Get-FileHash -LiteralPath $shell -Algorithm SHA256).Hash) {
