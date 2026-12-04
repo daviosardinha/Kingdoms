@@ -169,7 +169,7 @@
           $m = Get-Content -LiteralPath $state -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
           if ($m.schema_version -ne 1 -or
               $m.target -ne 'NORTH WS01' -or
-              $m.custom_action_type -ne 3074 -or
+              $m.custom_action_type -ne 3090 -or
               $m.no_impersonate -ne $true -or
               $m.deferred -ne $true -or
               $m.product_code -ne $expected -or
