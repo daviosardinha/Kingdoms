@@ -33,39 +33,98 @@
       register: north_shell_source
       when: inventory_hostname == 'ws01'
 
-    - name: NORTH pilot | detect staged EXE
-      ansible.windows.win_stat:
-        path: 'C:\Users\Public\Documents\KingdomShell.exe'
-      register: north_shell_existing
+    - name: NORTH pilot | compile when source or binary hash does not match manifest
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $sourcePath = 'C:\ProgramData\Kingdoms\KingdomShell.cs'
+          $destination = 'C:\Users\Public\Documents\KingdomShell.exe'
+          $manifest = 'C:\ProgramData\Kingdoms\KingdomShell.build.json'
+          if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+              throw 'NORTH shell source missing after staging'
+          }
+          $sourceText = Get-Content -LiteralPath $sourcePath -Raw
+          if ($sourceText -notmatch 'name\s*==\s*"kingdomrestoretask"' -or
+              $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem') {
+              throw 'NORTH shell source is missing the scoped Topic 19 handler or SYSTEM gate'
+          }
+          $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
+          $current = $null
+          $manifestValid = $false
+          if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+              try {
+                  $current = Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                  $manifestValid = $current.schema_version -eq 1 -and
+                      $current.source_sha256 -eq $sourceHash -and
+                      $current.task_handler -eq 'kingdomrestoretask' -and
+                      $current.destination -ieq $destination -and
+                      (Test-Path -LiteralPath $destination -PathType Leaf) -and
+                      $current.binary_sha256 -eq (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+              }
+              catch {
+                  # A missing, old or corrupt manifest is not proof of a valid build.
+                  $manifestValid = $false
+              }
+          }
+          if (-not $manifestValid) {
+              $temporary = Join-Path $env:TEMP ('KingdomShell-' + [guid]::NewGuid().ToString('N') + '.exe')
+              try {
+                  Add-Type -TypeDefinition $sourceText -Language CSharp -ReferencedAssemblies @('System.ServiceProcess.dll','System.Management.dll') -OutputAssembly $temporary -OutputType WindowsApplication -ErrorAction Stop
+                  if (-not (Test-Path -LiteralPath $temporary -PathType Leaf)) {
+                      throw 'NORTH shell compilation did not produce an executable'
+                  }
+                  $bytes = [IO.File]::ReadAllBytes($temporary)
+                  if ($bytes.Length -lt 512 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) {
+                      throw 'Compiled NORTH shell is not a PE file'
+                  }
+                  Copy-Item -LiteralPath $temporary -Destination $destination -Force -ErrorAction Stop
+                  $compiledHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+                  [pscustomobject]@{
+                      schema_version = 1
+                      source_sha256 = $sourceHash
+                      binary_sha256 = $compiledHash
+                      destination = $destination
+                      task_handler = 'kingdomrestoretask'
+                  } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8 -ErrorAction Stop
+                  $Ansible.Changed = $true
+                  Write-Output 'NORTH_SHELL_PILOT_REBUILT=PASS'
+              }
+              finally {
+                  Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+              }
+          }
+          else {
+              Write-Output 'NORTH_SHELL_PILOT_HASHES_MATCH=PASS'
+          }
       when: inventory_hostname == 'ws01'
 
-    - name: NORTH pilot | compile without execution
+    - name: NORTH pilot | verify source and staged PE against build manifest
       ansible.windows.win_powershell:
         script: |
           $ErrorActionPreference = 'Stop'
-          $source = Get-Content -LiteralPath 'C:\ProgramData\Kingdoms\KingdomShell.cs' -Raw
-          $destination = 'C:\Users\Public\Documents\KingdomShell.exe'
-          $temporary = Join-Path $env:TEMP ('KingdomShell-' + [guid]::NewGuid().ToString('N') + '.exe')
-          try {
-              Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @('System.ServiceProcess.dll','System.Management.dll') -OutputAssembly $temporary -OutputType WindowsApplication -ErrorAction Stop
-              if (-not (Test-Path -LiteralPath $temporary -PathType Leaf)) { throw 'Pilot compilation failed' }
-              Copy-Item -LiteralPath $temporary -Destination $destination -Force -ErrorAction Stop
-          }
-          finally {
-              if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
-          }
-      when:
-        - inventory_hostname == 'ws01'
-        - north_shell_source.changed or not north_shell_existing.stat.exists
-
-    - name: NORTH pilot | verify PE without running
-      ansible.windows.win_powershell:
-        script: |
-          $ErrorActionPreference = 'Stop'
+          $sourcePath = 'C:\ProgramData\Kingdoms\KingdomShell.cs'
           $path = 'C:\Users\Public\Documents\KingdomShell.exe'
+          $manifest = 'C:\ProgramData\Kingdoms\KingdomShell.build.json'
+          if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+              throw 'NORTH shell build manifest is missing'
+          }
+          $built = Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+          $sourceText = Get-Content -LiteralPath $sourcePath -Raw -ErrorAction Stop
+          if ($sourceText -notmatch 'name\s*==\s*"kingdomrestoretask"' -or
+              $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem' -or
+              $built.schema_version -ne 1 -or
+              $built.task_handler -ne 'kingdomrestoretask' -or
+              $built.destination -ine $path -or
+              $built.source_sha256 -ne (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -or
+              $built.binary_sha256 -ne (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) {
+              throw 'Staged NORTH shell does not match its source or build manifest'
+          }
           $bytes = [IO.File]::ReadAllBytes($path)
-          if ($bytes.Length -lt 512 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) { throw 'Invalid pilot PE file' }
+          if ($bytes.Length -lt 512 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) {
+              throw 'Staged NORTH shell is not a valid PE file'
+          }
           $Ansible.Changed = $false
-          Write-Output ('NORTH_SHELL_PILOT_READY|sha256=' + (Get-FileHash $path -Algorithm SHA256).Hash)
+          Write-Output ('NORTH_SHELL_PILOT_READY|source_sha256=' + $built.source_sha256 + '|binary_sha256=' + $built.binary_sha256)
       changed_when: false
       when: inventory_hostname == 'ws01'
