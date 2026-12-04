@@ -27,6 +27,27 @@ class ShellPilotTests(unittest.TestCase):
         self.assertNotIn("TcpListener", src)
         self.assertNotIn("execution-proof.txt", src)
 
+    def test_build_manifest_recompiles_after_hash_drift(self):
+        src = PLAY.read_text(encoding="utf-8")
+        for marker in (
+            "KingdomShell.build.json",
+            "source_sha256",
+            "binary_sha256",
+            "task_handler",
+            "schema_version = 1",
+            "NORTH_SHELL_PILOT_REBUILT=PASS",
+            "NORTH_SHELL_PILOT_HASHES_MATCH=PASS",
+            "Staged NORTH shell does not match its source or build manifest",
+            "Get-FileHash -LiteralPath $destination",
+            "Get-FileHash -LiteralPath $sourcePath",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, src)
+        self.assertNotIn("north_shell_source.changed or not north_shell_existing.stat.exists", src)
+        self.assertNotIn("NORTH pilot | detect staged EXE", src)
+        self.assertIn("when: inventory_hostname == 'ws01'", src)
+        self.assertNotIn("[Text.Encoding]::Unicode.GetString", src)
+
     def test_task_roles_use_read_execute_without_configuration_rights(self):
         role = ROOT / "ansible/roles/windows_lpe/tasks/techniques"
         for name, marker in (
