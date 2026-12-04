@@ -45,13 +45,26 @@
           $msi = '{{ north_proof_msi }}'
           $state = '{{ north_proof_state }}'
           $installed = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Kingdoms\NorthMsiProof'
-          if ((Test-Path -LiteralPath $msi) -or
-              (Test-Path -LiteralPath $state) -or
-              (Test-Path -LiteralPath $installed)) {
-              throw 'Existing MSI, manifest or installed marker found. Refusing to overwrite. Validate or cleanup first.'
+          if (Test-Path -LiteralPath $installed) {
+              throw 'Proof MSI is already installed. Uninstall before staging.'
+          }
+          $msiExists = Test-Path -LiteralPath $msi -PathType Leaf
+          $stateExists = Test-Path -LiteralPath $state -PathType Leaf
+          if ($msiExists -ne $stateExists) {
+              throw 'Partial existing MSI state. Refusing to overwrite an untracked artifact.'
+          }
+          if ($msiExists) {
+              $m = Get-Content -LiteralPath $state -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+              if ($m.schema_version -ne 1 -or $m.product_code -ne '{{ north_proof_product_code }}' -or
+                  $m.msi_sha256 -ne (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash) {
+                  throw 'Existing MSI and manifest do not match. Refusing to overwrite.'
+              }
+              Write-Output 'NORTH_TOPIC18_EXISTING_VERIFIED_BUILD=PASS'
+          }
+          else {
+              Write-Output 'NORTH_TOPIC18_NO_COLLISION=PASS'
           }
           $Ansible.Changed = $false
-          Write-Output 'NORTH_TOPIC18_NO_COLLISION=PASS'
       changed_when: false
       when: north_topic18_action == 'stage'
 
