@@ -23,22 +23,25 @@
     </Directory>
     <DirectoryRef Id="NORTH_PROOF_DIR">
       <Component Id="NorthProofRegistry" Guid="{1A34D615-0C4A-4E9D-9027-EB44E148B189}" Win64="yes">
+        <File Id="KingdomMsiPayloadFile"
+              Name="KingdomShell.exe"
+              Source="$(var.KingdomMsiPayload)"
+              KeyPath="yes"/>
         <RegistryValue Root="HKLM"
                        Key="Software\Kingdoms\NorthMsiProof"
                        Name="Installed"
                        Value="1"
-                       Type="integer"
-                       KeyPath="yes"/>
+                       Type="integer"/>
       </Component>
     </DirectoryRef>
     <Feature Id="NorthProofFeature" Title="NORTH Installer Proof" Level="1">
       <ComponentRef Id="NorthProofRegistry"/>
     </Feature>
 
-    <!-- Embedded EXE custom action, type 2 + deferred 1024 + no-impersonate 2048 = 3074 -->
-    <Binary Id="KingdomMsiPayload" SourceFile="$(var.KingdomMsiPayload)"/>
+    <!-- wixl supports a deferred EXE action sourced from an installed File.
+         Type 18 + deferred 1024 + no-impersonate 2048 = 3090. -->
     <CustomAction Id="LaunchKingdomMsiProof"
-                  BinaryKey="KingdomMsiPayload"
+                  FileKey="KingdomMsiPayloadFile"
                   ExeCommand="--kingdoms-msi-proof"
                   Execute="deferred"
                   Impersonate="no"
