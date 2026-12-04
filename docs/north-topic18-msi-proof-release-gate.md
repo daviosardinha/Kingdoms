@@ -68,7 +68,7 @@ bash scripts/prepare-north-topic18.sh --cleanup
 ## Promotion checklist
 
 - [ ] `wixl` compiles the MSI on Kali without warnings or errors
-- [ ] `msiinfo` confirms Type `3074`, installed `KingdomMsiPayloadFile`, `ALLUSERS=1`, first-install-only condition and expected ProductCode
+- [ ] `msiinfo` confirms Type `3090`, installed `KingdomMsiPayloadFile`, `ALLUSERS=1`, first-install-only condition and expected ProductCode
 - [ ] staged MSI matches protected SHA256 manifest on NORTH WS01
 - [ ] non-elevated Rickon has both policies set to `1`
 - [ ] original Rickon token remains non-elevated
