@@ -45,8 +45,19 @@
           $msi = '{{ north_proof_msi }}'
           $state = '{{ north_proof_state }}'
           $installed = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Kingdoms\NorthMsiProof'
-          if (Test-Path -LiteralPath $installed) {
-              throw 'Proof MSI is already installed. Uninstall before staging.'
+          if (-not ('KingdomMsiProductState' -as [type])) {
+              Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class KingdomMsiProductState {
+              [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+              public static extern int MsiQueryProductState(string productCode);
+          }
+          '@
+          }
+          $productState = [KingdomMsiProductState]::MsiQueryProductState('{{ north_proof_product_code }}')
+          if ($productState -ne -1 -or (Test-Path -LiteralPath $installed)) {
+              throw "Proof MSI installed, advertised or in unexpected state ($productState); uninstall before staging."
           }
           $msiExists = Test-Path -LiteralPath $msi -PathType Leaf
           $stateExists = Test-Path -LiteralPath $state -PathType Leaf
@@ -188,8 +199,20 @@
               $m.msi_sha256 -ne (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash) {
               throw 'Unexpected MSI state. Refusing cleanup'
           }
-          if (Test-Path -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Kingdoms\NorthMsiProof') {
-              throw 'MSI still installed. First uninstall the reviewed product from Rickon session.'
+          if (-not ('KingdomMsiProductState' -as [type])) {
+              Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class KingdomMsiProductState {
+              [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+              public static extern int MsiQueryProductState(string productCode);
+          }
+          '@
+          }
+          $productState = [KingdomMsiProductState]::MsiQueryProductState('{{ north_proof_product_code }}')
+          if ($productState -ne -1 -or
+              (Test-Path -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Kingdoms\NorthMsiProof')) {
+              throw "MSI product state ($productState) still installed, advertised or unexpected. Uninstall first."
           }
           $Ansible.Changed = $false
           Write-Output 'NORTH_TOPIC18_UNINSTALL_CONFIRMED=PASS'
