@@ -26,7 +26,7 @@ Candidate techniques require an exact `windows_lpe_techniques` selection plus `w
 | `weak_service_registry_permissions` | Services / Registry | **Implemented** | Users can alter SCM service registry configuration |
 | `service_dll_hijacking` | Services / DLL | **Implemented** | Privileged service loads a missing DLL from a writable location |
 | `path_search_order_hijacking` | Services / PATH | **Implemented** | Users-writable PATH preemption directory before protected helper |
-| `always_install_elevated` | Policy / Registry | **Implemented policy fixture; MSI exploit candidate** | Machine and Rickon user installer policy pair are provisioned. Separate opt-in reviewed Type 3074 MSI proof and cleanup were added, but await live execution qualification |
+| `always_install_elevated` | Policy / Registry | **Implemented and live exploit validated** | Both Rickon and machine installer policies enabled, reviewed per-machine Type 3090 MSI generated a fresh SYSTEM-owned CMD under non-admin Rickon installation. Repeat installation, uninstall, artifact cleanup verified on NORTH WS01 (2026-12-04) |
 | `registry_run_keys` | Registry / Logon Persistence | **Implemented** | A standard user can hijack HKLM Run; the observed process follows the signing-in user's token, not automatic SYSTEM |
 | `writable_startup_folder` | Startup / Logon Persistence | **Implemented** | Common Startup Modify permission allows logon persistence in the signing-in user's token, not direct SYSTEM LPE |
 | `scheduled_task_binary_permissions` | Scheduled tasks | **Implemented** | SYSTEM startup task executable directly modifiable by Users |
