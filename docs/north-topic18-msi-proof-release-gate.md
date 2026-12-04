@@ -65,6 +65,14 @@ bash scripts/prepare-north-topic18.sh --cleanup
 
 `--cleanup` removes only the reviewed staged MSI and its instructor manifest. It refuses to delete those artifacts if the product marker remains. The Registry policy pair remains unchanged so the original lab scenario can be repeated or reset separately through the role.
 
+## Learner-driven attack preparation (course delivery gap)
+
+The current runtime proof is validated, but the instructor's packaging and staging mechanism **must not be presented as student enumeration**. AlwaysInstallElevated discovery consists of confirming the two policy values. The proof MSI is attacker-controlled input, not a file Windows creates or necessarily stores on the target. An installed `C:\Program Files\KingdomsMsiProof` directory is a post-installation artifact, not a vulnerability prerequisite.
+
+**Still to implement and qualify for learner delivery:** provide a reviewed minimal proof executable *source* and an MSI authoring exercise using the learner's Kali tools; let the student compile an MSI, inspect its `CustomAction` table to identify the deferred, no-impersonation action, deliver it to WS01 using Rickon's available access, then independently verify SYSTEM execution and uninstall. Keep the existing deterministic `KingdomProof.msi` builder as the instructor regression and fallback fixture until the student-created MSI has passed the same multi-cycle runtime and rollback gates.
+
+A search for an MSI on WS01 after the instructor runs `--cleanup` correctly returns no result. Student documentation must not imply that `KingdomProof.msi` or the installed Program Files directory can be found before the package is delivered or run.
+
 ## Promotion checklist
 
 - [x] `wixl` compiled the MSI on Kali with no observed build failure
