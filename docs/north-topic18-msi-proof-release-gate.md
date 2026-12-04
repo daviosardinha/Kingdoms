@@ -6,7 +6,7 @@
 
 This is a single, opt-in proof for `NORTH\rickon.stark` on `WS01` joined to `north.sevenkingdoms.local`. It requires both HKLM and Rickon's HKCU `AlwaysInstallElevated=1`, leaves UAC and security protections in place, uses no listener or credential collection, and does not change Windows Installer policies during MSI proof staging.
 
-The WiX source `ansible/roles/windows_lpe/files/always_install_elevated/KingdomProof.wxs` defines a per-machine product with one benign HKLM registry marker and an embedded executable custom action. The action is **Type 3074** (EXE from the Binary table, deferred and non-impersonating), conditioned to run only on a first install. The embedded `KingdomShell.exe` checks WS01 and SYSTEM before responding to the exact `--kingdoms-msi-proof` argument. It opens the existing interactive `NORTH_KINGDOM_SYSTEM_SHELL` in Rickon's RDP session, with independent `whoami` evidence.
+The WiX source `ansible/roles/windows_lpe/files/always_install_elevated/KingdomProof.wxs` defines a per-machine product with one benign HKLM registry marker and an executable custom action referencing a file installed by the MSI. The action is **Type 3090** (EXE from the Binary table, deferred and non-impersonating), conditioned to run only on a first install. The installed `KingdomShell.exe` checks WS01 and SYSTEM before responding to the exact `--kingdoms-msi-proof` argument. It opens the existing interactive `NORTH_KINGDOM_SYSTEM_SHELL` in Rickon's RDP session, with independent `whoami` evidence.
 
 Microsoft documents the deferred/no-impersonation options and their execution boundary: https://learn.microsoft.com/en-us/windows/win32/msi/custom-action-in-script-execution-options and https://learn.microsoft.com/en-us/windows/win32/msi/custom-action-type-2
 
@@ -68,7 +68,7 @@ bash scripts/prepare-north-topic18.sh --cleanup
 ## Promotion checklist
 
 - [ ] `wixl` compiles the MSI on Kali without warnings or errors
-- [ ] `msiinfo` confirms Type `3074`, embedded `KingdomMsiPayload`, `ALLUSERS=1`, first-install-only condition and expected ProductCode
+- [ ] `msiinfo` confirms Type `3074`, installed `KingdomMsiPayloadFile`, `ALLUSERS=1`, first-install-only condition and expected ProductCode
 - [ ] staged MSI matches protected SHA256 manifest on NORTH WS01
 - [ ] non-elevated Rickon has both policies set to `1`
 - [ ] original Rickon token remains non-elevated
