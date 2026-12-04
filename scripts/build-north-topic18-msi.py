@@ -132,7 +132,7 @@ def main():
         return
     with tempfile.TemporaryDirectory(prefix="north-msi-", dir=str(args.output.parent)) as tmp:
         staged = Path(tmp) / "KingdomProof.msi"
-        run(["wixl", "-a", "x64", "-D",
+        run(["wixl", "-a", "X64", "-D",
              "KingdomMsiPayload=" + str(args.payload.resolve()),
              "-o", str(staged), str(args.wxs)])
         verified = verify(staged)
