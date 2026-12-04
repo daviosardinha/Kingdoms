@@ -112,9 +112,24 @@ def main():
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
-    if args.output.exists() or args.manifest.exists():
-        raise RuntimeError("Refusing to overwrite previous MSI or manifest. "
-                           "Use a fresh build directory after inspection.")
+    # A prior stage might have stopped after building but before copying to WS01.
+    # Reuse an identical reviewed artifact, never overwrite a mismatched one.
+    if args.output.exists() != args.manifest.exists():
+        raise RuntimeError("Partial MSI build: package and manifest must both exist or both be absent")
+    if args.output.exists():
+        old = json.loads(args.manifest.read_text(encoding="utf-8"))
+        inspected = verify(args.output)
+        if (old.get("schema_version") != 1 or old.get("target") != "NORTH WS01" or
+            old.get("msi_sha256") != sha(args.output) or
+            old.get("source_sha256") != sha(args.source) or
+            old.get("embedded_payload_sha256") != sha(args.payload) or
+            old.get("wxs_sha256") != sha(args.wxs) or
+            any(old.get(key) != value for key, value in inspected.items())):
+            raise RuntimeError("Cached MSI differs from reviewed source, payload or custom-action manifest")
+        print("NORTH_TOPIC18_MSI_BUILD=CACHED_PASS")
+        print("NORTH_TOPIC18_CUSTOM_ACTION_TYPE=3074")
+        print("NORTH_TOPIC18_MSI_SHA256=" + old["msi_sha256"])
+        return
     with tempfile.TemporaryDirectory(prefix="north-msi-", dir=str(args.output.parent)) as tmp:
         staged = Path(tmp) / "KingdomProof.msi"
         run(["wixl", "-a", "x64", "-D",
