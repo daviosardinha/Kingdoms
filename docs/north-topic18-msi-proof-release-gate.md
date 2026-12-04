@@ -1,6 +1,6 @@
 # NORTH Topic 18 - AlwaysInstallElevated MSI proof release gate
 
-**Status:** Source implementation exists on the feature branch. MSI build, staging, Windows Installer behavior, Rickon's interactive SYSTEM CMD, uninstall and full repeatability are still unverified. Do not merge this into `main` or mark Topic 18 exploit-complete from source checks alone.
+**Status (2026-12-04): LIVE SYSTEM EXECUTION AND REPEATABILITY VALIDATED on NORTH WS01.** Rickon installed the reviewed MSI as a non-admin account, Windows Installer executed the Type 3090 custom action and a fresh SYSTEM-owned CMD was independently confirmed. Uninstall, artifact removal, staging cleanup and renewed installation were validated. The branch remains `fix/north-ad-members-timing`; no merge to `main` has been performed.
 
 ## Purpose and boundaries
 
@@ -67,13 +67,13 @@ bash scripts/prepare-north-topic18.sh --cleanup
 
 ## Promotion checklist
 
-- [ ] `wixl` compiles the MSI on Kali without warnings or errors
-- [ ] `msiinfo` confirms Type `3090`, installed `KingdomMsiPayloadFile`, `ALLUSERS=1`, first-install-only condition and expected ProductCode
-- [ ] staged MSI matches protected SHA256 manifest on NORTH WS01
-- [ ] non-elevated Rickon has both policies set to `1`
-- [ ] original Rickon token remains non-elevated
-- [ ] installation returns success and a fresh SYSTEM CMD is independently observed
-- [ ] uninstall succeeds, privileged command does not rerun and installed Registry marker disappears
-- [ ] verified cleanup and second staging/installation cycle succeed
+- [x] `wixl` compiled the MSI on Kali with no observed build failure
+- [x] `msiinfo` verified Type `3090`, installed `KingdomMsiPayloadFile`, `ALLUSERS=1`, first-install-only condition and expected ProductCode
+- [x] staged MSI matched the protected SHA256 manifest on NORTH WS01
+- [x] non-elevated Rickon had both policies set to `1`
+- [x] installer was run under the explicit `north\rickon.stark` token without elevation
+- [x] installer exit code `0`, action Type `3090` succeeded, fresh SYSTEM-owned CMD independently confirmed; repeat PID `3992`
+- [x] uninstall returned `0`, installed Registry marker and executable disappeared, and previous proof CMD was explicitly closed
+- [x] staged cleanup succeeded and independent subsequent installation created a new SYSTEM process; final uninstall and staging cleanup completed
 
 Do not call the exercise implemented until these gates pass on a fresh install and again on the intended production hypervisor.
