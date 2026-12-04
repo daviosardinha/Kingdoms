@@ -137,6 +137,15 @@ class NorthTopic18Tests(unittest.TestCase):
         self.assertNotIn("msiexec.exe /i", self.play)
         self.assertNotIn("Start-ScheduledTask", self.play)
 
+    def test_cli_flags_are_normalized_before_ansible_actions(self):
+        src = self.runner
+        self.assertIn('ACTION="$1"', src)
+        self.assertIn('MODE="${ACTION#--}"', src)
+        self.assertIn('"$ACTION" != "--validate"', src)
+        self.assertIn('"$ACTION" != "--cleanup"', src)
+        self.assertIn('\\\"north_topic18_action\\\":\\\"$MODE\\\"', src)
+        self.assertNotIn('\\\"north_topic18_action\\\":\\\"$ACTION\\\"', src)
+
     def test_policy_is_real_and_source_exposes_missing_msi_as_gate(self):
         self.assertIn("New-ItemProperty -LiteralPath $machinePath -Name AlwaysInstallElevated -Value 1", self.policy)
         self.assertIn("HKU\\", self.policy)
