@@ -10,6 +10,9 @@ if [[ "$ACTION" != "--check" && "$ACTION" != "--stage" &&
   printf 'Usage: %s [--check|--stage|--validate|--cleanup]\n' "$0" >&2
   exit 2
 fi
+# The CLI uses --validate/--cleanup, while Ansible expects validate/cleanup.
+# Normalize only after checking the exact allowed command-line values.
+MODE="${ACTION#--}"
 
 FIX="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 ROOT="$HOME/kingdoms-north-release-gate"
@@ -62,7 +65,7 @@ if [[ "$ACTION" == "--stage" ]]; then
 else
   echo "=== NORTH Topic 18: $ACTION reviewed MSI ==="
   runplay "$FIX/ansible/north-topic18-msi-proof.yml" \
-    -e "{\"north_topic18_action\":\"$ACTION\",\"north_topic18_allow_proof\":true}"
+    -e "{\"north_topic18_action\":\"$MODE\",\"north_topic18_allow_proof\":true}"
 fi
 
 echo "[PASS] NORTH Topic 18 $ACTION completed."
