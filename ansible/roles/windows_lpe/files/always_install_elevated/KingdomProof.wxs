@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- Lab-only per-machine MSI. It contains the previously scoped KingdomShell.exe.
+       The deferred, non-impersonating action is the Windows Installer trust boundary
+       being taught. The executable itself refuses to run outside NORTH WS01/SYSTEM. -->
+  <Product Id="{7C20A4C1-3B68-4C6D-B6A1-E12FCA0418D1}"
+           Name="NORTH Kingdoms Installer Privilege Proof"
+           Language="1033"
+           Version="1.0.0"
+           Manufacturer="Nomad Kingdom"
+           UpgradeCode="{99F45B19-DF1D-4A79-A95D-FA7A038990C8}">
+    <Package Id="{1287B8CD-FF88-4943-AE58-8F8DB52FD0C0}"
+             InstallerVersion="200"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Description="Authorized NORTH WS01 Windows Installer privilege training proof"/>
+    <Media Id="1" Cabinet="NorthProof.cab" EmbedCab="yes"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="NORTH_PROOF_DIR" Name="KingdomsMsiProof"/>
+      </Directory>
+    </Directory>
+    <DirectoryRef Id="NORTH_PROOF_DIR">
+      <Component Id="NorthProofRegistry" Guid="{1A34D615-0C4A-4E9D-9027-EB44E148B189}" Win64="yes">
+        <RegistryValue Root="HKLM"
+                       Key="Software\Kingdoms\NorthMsiProof"
+                       Name="Installed"
+                       Value="1"
+                       Type="integer"
+                       KeyPath="yes"/>
+      </Component>
+    </DirectoryRef>
+    <Feature Id="NorthProofFeature" Title="NORTH Installer Proof" Level="1">
+      <ComponentRef Id="NorthProofRegistry"/>
+    </Feature>
+
+    <!-- Embedded EXE custom action, type 2 + deferred 1024 + no-impersonate 2048 = 3074 -->
+    <Binary Id="KingdomMsiPayload" SourceFile="$(var.KingdomMsiPayload)"/>
+    <CustomAction Id="LaunchKingdomMsiProof"
+                  BinaryKey="KingdomMsiPayload"
+                  ExeCommand="--kingdoms-msi-proof"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check"/>
+    <InstallExecuteSequence>
+      <Custom Action="LaunchKingdomMsiProof" After="InstallFiles">NOT Installed AND NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>
