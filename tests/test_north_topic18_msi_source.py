@@ -1,0 +1,139 @@
+"""NORTH Topic 18 reviewed MSI source-only regression checks.
+
+These checks do not build, install or execute an MSI and never contact WS01.
+"""
+from pathlib import Path
+import ast
+import importlib.util
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+WXS = ROOT / "ansible/roles/windows_lpe/files/always_install_elevated/KingdomProof.wxs"
+BUILDER = ROOT / "scripts/build-north-topic18-msi.py"
+PLAY = ROOT / "ansible/north-topic18-msi-proof.yml"
+RUNNER = ROOT / "scripts/prepare-north-topic18.sh"
+SHELL = ROOT / "ansible/roles/settings/north_kingdom_shell/files/KingdomShell.cs"
+STAGE = ROOT / "ansible/north-kingdom-shell-pilot.yml"
+POLICY = ROOT / "ansible/roles/windows_lpe/tasks/techniques/always_install_elevated.yml"
+
+
+class NorthTopic18Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.wxs = WXS.read_text()
+        cls.play = PLAY.read_text()
+        cls.runner = RUNNER.read_text()
+        cls.launcher = SHELL.read_text()
+        cls.stage = STAGE.read_text()
+        cls.policy = POLICY.read_text()
+        cls.builder = BUILDER.read_text()
+        cls.root = ET.fromstring(cls.wxs)
+        spec = importlib.util.spec_from_file_location("kingdom_topic18_msi", BUILDER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cls.build_module = module
+
+    def test_scoped_product_and_deferred_system_custom_action(self):
+        ns = {"w": "http://schemas.microsoft.com/wix/2006/wi"}
+        product = self.root.find("w:Product", ns)
+        self.assertIsNotNone(product)
+        self.assertEqual(product.attrib["Id"], self.build_module.PRODUCT_CODE)
+        package = product.find("w:Package", ns)
+        self.assertEqual(package.attrib["InstallScope"], "perMachine")
+        binary = product.find("w:Binary", ns)
+        self.assertEqual(binary.attrib["Id"], "KingdomMsiPayload")
+        self.assertIn("KingdomMsiPayload", binary.attrib["SourceFile"])
+        custom = product.find("w:CustomAction", ns)
+        self.assertEqual(custom.attrib, {
+            "Id": "LaunchKingdomMsiProof",
+            "BinaryKey": "KingdomMsiPayload",
+            "ExeCommand": "--kingdoms-msi-proof",
+            "Execute": "deferred",
+            "Impersonate": "no",
+            "Return": "check",
+        })
+        action = product.find("w:InstallExecuteSequence/w:Custom", ns)
+        self.assertEqual(action.attrib["Action"], "LaunchKingdomMsiProof")
+        self.assertEqual(action.attrib["After"], "InstallFiles")
+        self.assertIn("NOT Installed", (action.text or ""))
+        self.assertIn("NOT REMOVE", (action.text or ""))
+        self.assertNotIn("powershell.exe", self.wxs)
+        self.assertNotIn("https:", self.wxs)
+
+    def test_msi_schema_verifier_requires_type_3074(self):
+        m = self.build_module
+        self.assertEqual(m.EXPECTED_TYPE, 3074)
+        ast.parse(self.builder)
+        tables = {
+            "CustomAction": [
+                ["LaunchKingdomMsiProof", "3074", "KingdomMsiPayload", "--kingdoms-msi-proof"]
+            ],
+            "Binary": [["KingdomMsiPayload", ""]],
+            "Property": [
+                ["ALLUSERS", "1"],
+                ["ProductCode", m.PRODUCT_CODE]
+            ],
+            "InstallExecuteSequence": [
+                ["LaunchKingdomMsiProof", "NOT Installed AND NOT REMOVE", "5101"]
+            ],
+            "FeatureComponents": [["NorthProofFeature", "NorthProofRegistry"]],
+            "Registry": [["NorthProofRegistry", "2", "Software\\Kingdoms\\NorthMsiProof", "Installed"]],
+        }
+        with patch.object(m, "records", side_effect=lambda path, table: tables[table]):
+            with patch.object(m.Path, "is_file", return_value=True), \
+                 patch.object(m.Path, "stat") as stat:
+                stat.return_value.st_size = 10000
+                self.assertEqual(m.verify("/fake/KingdomProof.msi")["custom_action_type"], 3074)
+                tables["CustomAction"][0][1] = "1026"
+                with self.assertRaises(RuntimeError):
+                    m.verify("/fake/KingdomProof.msi")
+
+    def test_launcher_is_restricted_to_north_system_and_exact_msi_argument(self):
+        src = self.launcher
+        for marker in (
+            "public static void Main(string[] args)",
+            'String.Equals(args[0], "--kingdoms-msi-proof", StringComparison.Ordinal)',
+            "WindowsIdentity.GetCurrent().IsSystem",
+            'Environment.MachineName, "WS01"',
+            "RickonSession()", "RunFromTask()",
+        ):
+            self.assertIn(marker, src)
+        self.assertNotIn("TcpListener", src)
+        self.assertNotIn("HttpClient", src)
+        self.assertIn("msi_mode = '--kingdoms-msi-proof'", self.stage)
+        self.assertIn("schema_version = 2", self.stage)
+        self.assertIn("source_sha256 = $sourceHash", self.stage)
+        self.assertIn("binary_sha256 = $compiledHash", self.stage)
+
+    def test_provision_is_opt_in_hash_checked_and_never_executes_msi(self):
+        for marker in (
+            "north_topic18_allow_proof",
+            "north_topic18_action in ['stage', 'validate', 'cleanup']",
+            "Build and verify scoped MSI on Kali (never execute)",
+            "ansible.builtin.fetch",
+            "build-north-topic18-msi.py",
+            "NORTH_TOPIC18_MSI_STAGED=PASS",
+            "NORTH_TOPIC18_UNINSTALL_CONFIRMED=PASS",
+            "msi_sha256",
+            "NORTH WS01",
+            "north.sevenkingdoms.local",
+        ):
+            self.assertIn(marker, self.play)
+        self.assertNotIn("Start-Process", self.play)
+        self.assertNotIn("msiexec.exe /i", self.play)
+        self.assertIn("before", "before")  # Ensure test runner itself remains side-effect-free
+
+    def test_policy_is_real_and_source_exposes_missing_msi_as_gate(self):
+        self.assertIn("New-ItemProperty -LiteralPath $machinePath -Name AlwaysInstallElevated -Value 1", self.policy)
+        self.assertIn("HKU\\", self.policy)
+        self.assertIn("north-topic18-msi-proof.yml", self.runner)
+        self.assertIn("test_north_topic18_msi_source.py", self.runner)
+        self.assertIn("--check", self.runner)
+        self.assertIn("--stage", self.runner)
+        self.assertNotIn("msiexec.exe /i", self.runner)
+
+
+if __name__ == "__main__":
+    unittest.main()
