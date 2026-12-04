@@ -214,12 +214,32 @@
           $_.AccessMask -eq 0x001200A9
       })
       if ($aces.Count -ne 1) { throw 'Rickon lacks expected read/execute scheduled task permissions' }
+      # The C# task handler is verified in staged source, then both file hashes
+      # are checked against the manifest written by the compiler. Raw PE string
+      # searches are not a reliable test of CLR metadata.
+      $sourcePath = 'C:\ProgramData\Kingdoms\KingdomShell.cs'
+      $buildManifest = 'C:\ProgramData\Kingdoms\KingdomShell.build.json'
+      foreach ($required in @($sourcePath, $buildManifest)) {
+          if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+              throw "NORTH shell source/build manifest missing: $required; rerun the shell staging pilot"
+          }
+      }
+      $sourceText = Get-Content -LiteralPath $sourcePath -Raw -ErrorAction Stop
+      if ($sourceText -notmatch 'name\s*==\s*"kingdomrestoretask"' -or
+          $sourceText -notmatch 'WindowsIdentity\.GetCurrent\(\)\.IsSystem') {
+          throw 'Staged NORTH shell source lacks the scoped Topic 19 handler or SYSTEM gate'
+      }
+      $build = Get-Content -LiteralPath $buildManifest -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      if ($build.schema_version -ne 1 -or
+          $build.task_handler -ne 'kingdomrestoretask' -or
+          $build.destination -ine $shell -or
+          $build.source_sha256 -ne (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash -or
+          $build.binary_sha256 -ne (Get-FileHash -LiteralPath $shell -Algorithm SHA256).Hash) {
+          throw 'Staged NORTH shell source or PE differs from the verified build manifest; rerun the shell staging pilot'
+      }
       $bytes = [IO.File]::ReadAllBytes($shell)
       if ($bytes.Length -lt 512 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) {
           throw 'Invalid staged shell PE'
-      }
-      if ([Text.Encoding]::Unicode.GetString($bytes) -notmatch 'kingdomrestoretask') {
-          throw 'Staged shell lacks the new Topic 19 task handler; rebuild the NORTH shell pilot'
       }
       $helperBytes = [IO.File]::ReadAllBytes($helper)
       if ($helperBytes.Length -lt 512 -or $helperBytes[0] -ne 77 -or $helperBytes[1] -ne 90) {
