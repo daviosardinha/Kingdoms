@@ -42,13 +42,14 @@ class NorthTopic18Tests(unittest.TestCase):
         self.assertEqual(product.attrib["Id"], self.build_module.PRODUCT_CODE)
         package = product.find("w:Package", ns)
         self.assertEqual(package.attrib["InstallScope"], "perMachine")
-        binary = product.find("w:Binary", ns)
-        self.assertEqual(binary.attrib["Id"], "KingdomMsiPayload")
-        self.assertIn("KingdomMsiPayload", binary.attrib["SourceFile"])
+        file = product.find("w:DirectoryRef/w:Component/w:File", ns)
+        self.assertIsNotNone(file)
+        self.assertEqual(file.attrib["Id"], "KingdomMsiPayloadFile")
+        self.assertIn("KingdomMsiPayload", file.attrib["Source"])
         custom = product.find("w:CustomAction", ns)
         self.assertEqual(custom.attrib, {
             "Id": "LaunchKingdomMsiProof",
-            "BinaryKey": "KingdomMsiPayload",
+            "FileKey": "KingdomMsiPayloadFile",
             "ExeCommand": "--kingdoms-msi-proof",
             "Execute": "deferred",
             "Impersonate": "no",
@@ -62,15 +63,15 @@ class NorthTopic18Tests(unittest.TestCase):
         self.assertNotIn("powershell.exe", self.wxs)
         self.assertNotIn("https:", self.wxs)
 
-    def test_msi_schema_verifier_requires_type_3074(self):
+    def test_msi_schema_verifier_requires_type_3090(self):
         m = self.build_module
-        self.assertEqual(m.EXPECTED_TYPE, 3074)
+        self.assertEqual(m.EXPECTED_TYPE, 3090)
         ast.parse(self.builder)
         tables = {
             "CustomAction": [
-                ["LaunchKingdomMsiProof", "3074", "KingdomMsiPayload", "--kingdoms-msi-proof"]
+                ["LaunchKingdomMsiProof", "3090", "KingdomMsiPayloadFile", "--kingdoms-msi-proof"]
             ],
-            "Binary": [["KingdomMsiPayload", ""]],
+            "File": [["KingdomMsiPayloadFile", "NorthProofRegistry", "KingdomShell.exe", "0"]],
             "Property": [
                 ["ALLUSERS", "1"],
                 ["ProductCode", m.PRODUCT_CODE]
@@ -85,10 +86,21 @@ class NorthTopic18Tests(unittest.TestCase):
             with patch.object(m.Path, "is_file", return_value=True), \
                  patch.object(m.Path, "stat") as stat:
                 stat.return_value.st_size = 10000
-                self.assertEqual(m.verify("/fake/KingdomProof.msi")["custom_action_type"], 3074)
-                tables["CustomAction"][0][1] = "1026"
+                self.assertEqual(m.verify("/fake/KingdomProof.msi")["custom_action_type"], 3090)
+                tables["CustomAction"][0][1] = "1042"
                 with self.assertRaises(RuntimeError):
                     m.verify("/fake/KingdomProof.msi")
+
+    def test_msiinfo_export_parser_keeps_first_data_row(self):
+        m = self.build_module
+        raw = ("Action\tType\tSource\tTarget\r\n"
+               "s72\ti2\tS72\tS255\r\n"
+               "CustomAction\tAction\r\n"
+               "LaunchKingdomMsiProof\t3090\tKingdomMsiPayloadFile\t--kingdoms-msi-proof\r\n")
+        with patch.object(m, "run", return_value=raw):
+            self.assertEqual(m.records("/fake/KingdomProof.msi", "CustomAction"),
+                             [["LaunchKingdomMsiProof", "3090",
+                               "KingdomMsiPayloadFile", "--kingdoms-msi-proof"]])
 
     def test_launcher_is_restricted_to_north_system_and_exact_msi_argument(self):
         src = self.launcher
