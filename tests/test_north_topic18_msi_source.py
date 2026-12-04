@@ -128,6 +128,9 @@ class NorthTopic18Tests(unittest.TestCase):
     def test_policy_is_real_and_source_exposes_missing_msi_as_gate(self):
         self.assertIn("New-ItemProperty -LiteralPath $machinePath -Name AlwaysInstallElevated -Value 1", self.policy)
         self.assertIn("HKU\\", self.policy)
+        self.assertIn("NORTH_TOPIC18_MSI_BUILD=CACHED_PASS", self.builder)
+        self.assertIn("Cached MSI differs from reviewed source", self.builder)
+        self.assertIn("NORTH_TOPIC18_EXISTING_VERIFIED_BUILD=PASS", self.play)
         self.assertIn("north-topic18-msi-proof.yml", self.runner)
         self.assertIn("test_north_topic18_msi_source.py", self.runner)
         self.assertIn("--check", self.runner)
