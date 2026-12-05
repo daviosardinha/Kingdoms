@@ -24,7 +24,8 @@
     - name: Display the effective learner token without credentials
       ansible.builtin.debug:
         msg:
-          - "NORTH_TOPIC19_TOKEN_USER={{ north_topic19_token.account.domain_name }}\\{{ north_topic19_token.account.account_name }}"
+          - "NORTH_TOPIC19_TOKEN_DOMAIN={{ north_topic19_token.account.domain_name }}"
+          - "NORTH_TOPIC19_TOKEN_ACCOUNT={{ north_topic19_token.account.account_name }}"
           - "NORTH_TOPIC19_TOKEN_INTEGRITY_SID={{ north_topic19_token.label.sid | default('MISSING') }}"
           - "NORTH_TOPIC19_TOKEN_INTEGRITY_NAME={{ north_topic19_token.label.account_name | default('MISSING') }}"
           - "NORTH_TOPIC19_TOKEN_LOGON={{ north_topic19_token.logon_type | default('UNKNOWN') }}"
@@ -38,7 +39,7 @@
         fail_msg: >-
           Rickon's Windows runas token is not confirmed as medium integrity:
           label={{ north_topic19_token.label.sid | default('MISSING') }}
-          account={{ north_topic19_token.account.domain_name }}\{{ north_topic19_token.account.account_name }}.
+          domain={{ north_topic19_token.account.domain_name }} account={{ north_topic19_token.account.account_name }}.
           Do not continue with a higher-integrity or unverified learner token.
     - name: Test exact IFEO Debugger weakness as non-admin Rickon
       ansible.windows.win_powershell:
