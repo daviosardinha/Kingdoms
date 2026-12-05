@@ -2,7 +2,7 @@
 # NORTH Topic 19 IFEO source and live pilot. Never modifies other techniques.
 set -euo pipefail
 
-MODE="$1"
+MODE="${1:---check}"
 BRANCH="feature/north-topic19-ifeo-pilot-20261205"
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
@@ -26,8 +26,8 @@ export ANSIBLE_CONFIG="$ROOT/ansible/ansible.cfg"
 
 source_gate() {
   python3 -m unittest -v tests.test_north_topic19_ifeo_source
-  "$PLAYBOOK" "\${INV[@]}" --syntax-check "$ROOT/ansible/windows-lpe.yml"
-  "$PLAYBOOK" "\${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-audit.yml"
+  "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/windows-lpe.yml"
+  "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-audit.yml"
   echo "NORTH_TOPIC19_IFEO_SOURCE_GATE=PASS"
 }
 
@@ -38,7 +38,7 @@ case "$MODE" in
     ;;
   --audit)
     source_gate
-    "$PLAYBOOK" "\${INV[@]}" "$ROOT/ansible/north-topic19-ifeo-audit.yml"
+    "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/north-topic19-ifeo-audit.yml"
     ;;
   --apply|--validate|--verify-exploit|--reset|--clean)
     source_gate
@@ -59,6 +59,6 @@ case "$MODE" in
         EXTRA='{"windows_lpe_action":"validate","windows_lpe_validate_state":"clean","windows_lpe_techniques":["ifeo_hijacking"],"windows_lpe_allow_candidate":true}'
         ;;
     esac
-    "$PLAYBOOK" "\${INV[@]}" "$ROOT/ansible/windows-lpe.yml" -e "$EXTRA"
+    "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/windows-lpe.yml" -e "$EXTRA"
     ;;
 esac
