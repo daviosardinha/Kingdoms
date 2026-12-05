@@ -50,42 +50,70 @@ The fixture registers a SYSTEM task that launches a protected dedicated
 executable every minute. Initially the dedicated IFEO Debugger value is
 *absent*. A candidate vulnerability is not yet a proven exploit.
 
-## Preferred Kali-only end-to-end proof
+## Current qualification: bounded SYSTEM execution, not interactive access
 
-Once the candidate is already applied and vulnerable-state validation passed,
-run the entire learner proof and reversible lifecycle from Kali:
+The operator's 2026-12-05 screenshots demonstrate the real learner RDP
+`NORTH\\rickon.stark` token at Medium integrity (`S-1-16-8192`),
+explicit BUILTIN\\Users `SetValue, ReadKey` on the dedicated 64-bit IFEO key,
+a successful `Debugger` value write from that non-admin RDP session, and
+`NORTH_TOPIC19_IFEO_SYSTEM_PROOF=PASS` from Kali. This proves a fixed
+SYSTEM `whoami /all` callback into a protected report, **not an
+interactive command session or reverse shell**.
 
-~~~bash
-cd "$HOME/kingdoms-topic19-ifeo-pilot"
-git pull --ff-only origin feature/north-topic19-ifeo-pilot-20261205
-bash scripts/check-north-topic19-ifeo.sh --exercise
-~~~
+The historical `--exercise` runner is **disabled and fails closed**
+(`NORTH_TOPIC19_INTERACTIVE_GATE=BLOCKED`, exit 3). It used Ansible Windows
+`runas`, which was independently observed to create a High-integrity
+(`S-1-16-12288`) token instead of Rickon's normal RDP Medium-integrity
+token, and it automatically reset/reapplied after the file proof.
+Neither that execution path nor its `PASS` marker meets learner acceptance.
+Do not bypass the token gate or reuse the historical runner.
 
-The script requests Rickon's password **on Kali** if
-`NORTH_RICKON_PASSWORD` is not already exported. It does not print that
-password. Windows `runas` uses this account for the narrow IFEO Registry
-value operation, checks the token is not Administrator/SYSTEM, and refuses
-an existing Debugger or proof result. No GUI/RDP session is required.
-The independently scheduled SYSTEM task must then produce the protected
-`whoami /all` report. The runner performs `--verify-exploit`, `--reset`,
-`--clean`, `--apply`, and `--validate` in order. If any gate fails it stops
-without asserting completion or blindly resetting the evidence.
+The retained `--validate` and `--verify-exploit` commands check only
+the existing bounded fixture; `--verify-exploit` is a historical
+**noninteractive identity regression**, not the interactive release gate.
 
-On a rejected token, the playbook prints `NORTH_TOPIC19_TOKEN_INTEGRITY_SID` and
-`NORTH_TOPIC19_TOKEN_INTEGRITY_NAME` from the native Ansible Windows token
-inspector. Medium is `S-1-16-8192`; high is `S-1-16-12288`.
-Do not bypass a high/unknown integrity result. Stop and inspect the
-runas token before attempting the learner proof again. The inspection is
-read-only and any failure prevents the Registry write and reset.
+## Interactive acceptance contract — not yet implemented
 
-Expected end marker: `NORTH_TOPIC19_KALI_EXERCISE=PASS`.
-That marker is **not** a substitute for checking Windows security controls
-and non-interference with other topics before promoting the candidate.
+For a successful learner-facing Topic 19, require all of the following
+as independent, directly observed Windows/Kali runtime evidence:
 
-## Optional direct WS01 demonstration (not required for the Kali-only gate)
+1. The source of the IFEO `Debugger` change is Rickon's genuine non-admin,
+   Medium-integrity RDP process. An elevated Ansible `runas` invocation
+   does not qualify as a learner exploit.
+2. The only modified IFEO object is the dedicated `KingdomIfeoTarget.exe`
+   key. Its original ACL, the protected fixture, and the independently
+   scheduled SYSTEM trigger remain isolated from the other 19 topics.
+3. A supervised, ephemeral interactive connection is established to the
+   learner's Kali endpoint on the **isolated NORTH training network**.
+   Bind only to approved lab addresses, reject unrelated peers, and
+   ensure that no listener or callback survives the exercise.
+4. The learner submits more than one command and observes distinct, real
+   outputs within the same connection. Separately verify `whoami`,
+   `hostname`, token SID `S-1-5-18`, and the session termination
+   behavior. A file marker, task status, command echo, or fixed-output
+   transcript cannot substitute for bidirectional interactivity.
+5. The connection ends cleanly on request and failure, without orphan
+   SYSTEM processes, unbounded retry loops, or permanent privileged
+   remote-access services.
+6. Scope-preserving reset, clean validation and reapply succeed, with
+   original per-technique fixtures intact and unchanged UAC, Defender,
+   Windows Firewall, domain secure channel, WinRM and RDP.
+7. Save real operator evidence and Windows build details; repeat the full
+   gate from a clean fixture. Until these are independently witnessed,
+   **Topic 19 remains Candidate and this PR remains draft**.
+
+Microsoft documents Session 0 isolation for services and SYSTEM
+scheduled tasks. A visible `cmd.exe` window in Rickon's RDP session is
+not the expected consequence of starting a SYSTEM task:
+https://learn.microsoft.com/en-us/windows/win32/services/service-changes-for-windows-vista
+
+The goal is not to weaken UAC, disable security tooling, modify Windows
+system executables, or add permanent administrative access.
+
+## Historical bounded WS01 demonstration (not the interactive release gate)
 
 
-First prove the starting token and inspect the task and Registry key:
+First prove the starting token and inspect the task and Registry key. The PowerShell Registry provider has produced PathNotFound on this WS01 image even when a native Registry64 query finds the key; use the native 64-bit .NET Registry API for authoritative ACL checks:
 
 ~~~
 whoami /all
@@ -95,7 +123,7 @@ $k='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Opti
 Get-ItemProperty -Path $k -ErrorAction Stop
 ~~~
 
-**Learner, not provisioning**, supplies the scoped IFEO Debugger value:
+**Historical bounded regression only:** the learner, not provisioning, supplies the scoped IFEO Debugger value:
 
 ~~~
 New-ItemProperty -Path $k -Name Debugger -PropertyType String -Value '"C:\Kingdom LPE\IFEO Hijacking\KingdomIfeoProof.exe"' -Force
@@ -142,18 +170,21 @@ the task before removing its dedicated key and directory. Unexpected
 artifacts require manual review; the tool never wipes a parent IFEO
 key or touches other scheduled tasks.
 
-## Required acceptance checklist
+## Required release checklist (interactive)
 
-- [ ] Source tests and Ansible syntax checks pass on the PR head.
-- [ ] Read-only legacy residue audit passes on actual NORTH WS01.
-- [ ] Apply and vulnerable validation pass without changing other topics.
-- [ ] Kali-only Windows runas proof confirms Rickon's non-admin token and scoped Registry SetValue; task remains read-only.
-- [ ] Windows independently triggers the SYSTEM task and the IFEO Debugger redirection.
-- [ ] SYSTEM token SID and actual whoami /all stdout are independently observed.
-- [ ] Reset and clean validation pass with no missing/collateral scenario artifacts.
-- [ ] Reapply and vulnerable validation pass with Rickon still non-admin.
-- [ ] NORTH domain secure channel, Defender, UAC, Firewall, RDP/WinRM and Topics 14/15/18 remain operational.
-- [ ] Actual operator logs/screenshots and Windows build documented.
+- [x] Actual Medium-integrity Rickon RDP token, scoped Registry ACL, learner
+      value write and bounded SYSTEM identity proof observed (2026-12-05).
+- [ ] Replace the file-only outcome with independently tested bidirectional
+      interactive learner access from the isolated Kali endpoint.
+- [ ] Independently verify SYSTEM SID/identity within that live session.
+- [ ] Verify explicit session termination and no orphan callbacks/processes.
+- [ ] Complete scoped reset, clean validation, reapply and a repeat session.
+- [ ] Validate non-interference with all 19 existing scenarios and NORTH
+      domain trust, UAC, Defender, Firewall, RDP and WinRM.
+- [ ] Collect the operator transcript, guest build and network-scope evidence.
+- [ ] Only after every item passes: update the course lesson, request
+      review, promote the technique and consider a controlled main integration.
 
-After every gate passes: promote the candidate, review the Notion lesson
-and screenshots, and only then consider a controlled main integration.
+**Current status: BLOCKED — interactive reverse session has not been
+implemented or demonstrated.** Never translate a successful fixed `whoami`
+proof into a claim of interactive SYSTEM command access.
