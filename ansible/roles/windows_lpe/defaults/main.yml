@@ -211,9 +211,9 @@ windows_lpe_stored_winlogon_credentials:
 # shared KingdomShell.exe or the previous SeRestorePrivilege assignment.
 windows_lpe_ifeo_expect_exploit: false
 windows_lpe_ifeo_hijacking:
-  task_name: KingdomIfeoHeartbeat
-  root: 'C:\Kingdom LPE\IFEO Hijacking'
-  registry_subkey: 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomIfeoTarget.exe'
+  task_name: KingdomInventoryHeartbeat
+  root: 'C:\Kingdom LPE\Workstation Inventory'
+  registry_subkey: 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomInventoryAgent.exe'
 
 windows_lpe_seimpersonate_privilege:
   target_account: 'NORTH\rickon.stark'

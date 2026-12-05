@@ -58,14 +58,14 @@
               $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
               throw 'Operation did not execute under the expected non-admin Rickon token'
           }
-          $root = 'C:\Kingdom LPE\IFEO Hijacking'
-          $target = Join-Path $root 'KingdomIfeoProof.exe'
-          $report = Join-Path $root 'KingdomIfeoProof.txt'
+          $root = 'C:\Kingdom LPE\Workstation Inventory'
+          $target = Join-Path $root 'KingdomSessionHelper.exe'
+          $report = Join-Path $root 'KingdomSessionProof.txt'
           if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
               (Test-Path -LiteralPath $report)) {
               throw 'IFEO proof fixture is missing or contains stale execution evidence'
           }
-          $subkey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomIfeoTarget.exe'
+          $subkey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomInventoryAgent.exe'
           $expected = '"' + $target + '"'
           $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
               [Microsoft.Win32.RegistryHive]::LocalMachine,
@@ -112,7 +112,7 @@
         script: |
           $ErrorActionPreference = 'Stop'
           $Ansible.Changed = $false
-          $report = 'C:\Kingdom LPE\IFEO Hijacking\KingdomIfeoProof.txt'
+          $report = 'C:\Kingdom LPE\Workstation Inventory\KingdomSessionProof.txt'
           if (-not (Test-Path -LiteralPath $report -PathType Leaf)) {
               throw 'Independent SYSTEM trigger has not produced proof output'
           }

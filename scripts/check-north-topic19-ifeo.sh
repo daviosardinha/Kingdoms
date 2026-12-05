@@ -3,7 +3,7 @@
 set -euo pipefail
 
 MODE="${1:---check}"
-BRANCH="feature/north-topic19-ifeo-pilot-20261205"
+BRANCH="feature/north-topic19-neutral-fixture-20261205"
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 case "$MODE" in

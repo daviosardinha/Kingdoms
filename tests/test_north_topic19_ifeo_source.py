@@ -48,10 +48,10 @@ class NorthTopic19IfeoSourceTests(unittest.TestCase):
 
     def test_only_dedicated_registry_basename_not_os_process(self):
         self.assertIn(
-            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomIfeoTarget.exe",
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomInventoryAgent.exe",
             self.defaults,
         )
-        self.assertIn(r"C:\Kingdom LPE\IFEO Hijacking", self.defaults)
+        self.assertIn(r"C:\Kingdom LPE\Workstation Inventory", self.defaults)
         self.assertIn("RegistryView]::Registry64", self.ifeo)
         self.assertIn("Preexisting IFEO registry key; refusing overwrite", self.ifeo)
         self.assertIn("Unexpected IFEO registry values", self.ifeo)
@@ -68,7 +68,7 @@ class NorthTopic19IfeoSourceTests(unittest.TestCase):
         self.assertIn("Debugger points outside the approved proof executable", self.ifeo)
 
     def test_system_task_is_independent_and_read_only_to_rickon(self):
-        self.assertIn("KingdomIfeoHeartbeat", self.defaults)
+        self.assertIn("KingdomInventoryHeartbeat", self.defaults)
         self.assertIn("New-ScheduledTaskPrincipal -UserId 'SYSTEM'", self.ifeo)
         self.assertIn("New-TimeSpan -Minutes 1", self.ifeo)
         self.assertIn("0x00120089", self.ifeo)
@@ -82,8 +82,8 @@ class NorthTopic19IfeoSourceTests(unittest.TestCase):
         for phrase in (
             "WindowsIdentity.GetCurrent().IsSystem",
             'String.Equals(Environment.MachineName, "WS01"',
-            r"C:\Kingdom LPE\IFEO Hijacking\KingdomIfeoProof.exe",
-            '"KingdomIfeoTarget.exe"',
+            r"C:\Kingdom LPE\Workstation Inventory\KingdomSessionHelper.exe",
+            '"KingdomInventoryAgent.exe"',
             "RickonSession()",
             "ExistingShell(session)",
             "CreateProcessAsUser",
