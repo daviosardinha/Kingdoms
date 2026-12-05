@@ -1,0 +1,79 @@
+"""NORTH Topic 19 Kali-only operator flow: source checks, no guest execution."""
+from pathlib import Path
+import subprocess
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/check-north-topic19-ifeo.sh"
+PLAY = ROOT / "ansible/north-topic19-ifeo-kali-proof.yml"
+
+
+class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.script = SCRIPT.read_text(encoding="utf-8")
+        cls.source = PLAY.read_text(encoding="utf-8")
+        cls.play = yaml.safe_load(cls.source)
+
+    def test_shell_syntax(self):
+        result = subprocess.run(
+            ["bash", "-n", str(SCRIPT)], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ansible_yaml_is_scoped_to_ws01(self):
+        self.assertEqual(len(self.play), 1)
+        self.assertEqual(self.play[0]["hosts"], "ws01")
+        self.assertFalse(self.play[0]["gather_facts"])
+        self.assertIn("north.sevenkingdoms.local", self.source)
+        self.assertIn("NORTH\\rickon.stark", self.source)
+
+    def test_rickon_impersonation_is_required_on_scoped_operation(self):
+        tasks = self.play[0]["tasks"]
+        named = [t for t in tasks if "Rickon" in t.get("name", "") and "Debugger" in t.get("name", "")]
+        self.assertEqual(len(named), 1)
+        writer = named[0]
+        self.assertTrue(writer["become"])
+        self.assertEqual(writer["become_method"], "runas")
+        self.assertEqual(writer["become_user"], "NORTH\\rickon.stark")
+        self.assertIn("logon_type=interactive", writer["become_flags"])
+        self.assertIn("WindowsBuiltInRole]::Administrator", writer["ansible.windows.win_powershell"]["script"])
+        self.assertIn("WindowsIdentity]::GetCurrent()", writer["ansible.windows.win_powershell"]["script"])
+        self.assertIn("RegistryRights]::SetValue", writer["ansible.windows.win_powershell"]["script"])
+        self.assertNotIn("Start-ScheduledTask", self.source)
+
+    def test_fixed_target_and_stale_report_rejection(self):
+        for phrase in (
+            "KingdomIfeoTarget.exe",
+            "KingdomIfeoProof.exe",
+            "KingdomIfeoProof.txt",
+            "Refusing stale attempt",
+            "NORTH_TOPIC19_RICKON_NONADMIN=PASS",
+            "NORTH_TOPIC19_RICKON_IFEO_WRITE=PASS",
+            "NORTH_TOPIC19_KALI_SYSTEM_OUTPUT=OBSERVED",
+            "NORTH_TOPIC19_IFEO_EXECUTION=SYSTEM",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.source)
+        self.assertNotIn("SeDebugPrivilege", self.source)
+        self.assertNotIn("cmd.exe", self.source)
+
+    def test_runner_performs_verification_before_cleanup(self):
+        expected = (
+            "--exercise",
+            "north-topic19-ifeo-kali-proof.yml",
+            "NORTH_RICKON_PASSWORD",
+            "verify-exploit reset clean apply validate",
+            "NORTH_TOPIC19_KALI_EXERCISE=PASS",
+        )
+        for phrase in expected:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, self.script)
+        self.assertLess(self.script.index("verify-exploit reset clean apply validate"),
+                        self.script.index("NORTH_TOPIC19_KALI_EXERCISE=PASS"))
+
+
+if __name__ == "__main__":
+    unittest.main()
