@@ -52,7 +52,13 @@ class Course1Phase04SourceTests(unittest.TestCase):
         self.assertEqual(set(catalog), set(promoted + candidate))
         self.assertNotIn('ifeo_hijacking', promoted)
         self.assertIn('full-lpe: "{{ windows_lpe_implemented_techniques }}"', source)
-        self.assertEqual({p.stem for p in TASKS.glob("*.yml")}, set(catalog))
+        # Legacy SeBackup is retained exclusively for explicit, one-time retirement;
+        # it must never re-enter the catalog or full-lpe profile.
+        self.assertNotIn("sebackup_privilege", catalog + promoted + candidate)
+        self.assertEqual(
+            {p.stem for p in TASKS.glob("*.yml")},
+            set(catalog) | {"sebackup_privilege"},
+        )
         for technique in catalog:
             text = (TASKS / f"{technique}.yml").read_text(encoding="utf-8")
             self.assertIn("windows_lpe_action", text, technique)
