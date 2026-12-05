@@ -95,7 +95,7 @@
       using System.Text;
       using System.Threading;
       
-      public static class KingdomIfeoConsole
+      public static class KingdomInventoryConsole
       {
           const uint ALL = 0xF01FF, ENABLED = 2, NEW_CONSOLE = 0x10;
           const string MARK = "NORTH_TOPIC19_IFEO_SYSTEM_CMD";
