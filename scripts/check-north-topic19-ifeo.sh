@@ -7,8 +7,8 @@ BRANCH="feature/north-topic19-ifeo-pilot-20261205"
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 case "$MODE" in
-  --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean) ;;
-  *) echo "Usage: $0 --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean" >&2; exit 2 ;;
+  --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean|--exercise) ;;
+  *) echo "Usage: $0 --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean|--exercise" >&2; exit 2 ;;
 esac
 test "$(git branch --show-current)" = "$BRANCH" || { echo "Wrong branch (expected $BRANCH)" >&2; exit 1; }
 git diff --quiet && git diff --cached --quiet || { echo "Dirty tracked checkout; refusing" >&2; exit 1; }
@@ -28,6 +28,7 @@ source_gate() {
   python3 -m unittest -v tests.test_north_topic19_ifeo_source
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/windows-lpe.yml"
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-audit.yml"
+  "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-kali-proof.yml"
   echo "NORTH_TOPIC19_IFEO_SOURCE_GATE=PASS"
 }
 
@@ -39,6 +40,28 @@ case "$MODE" in
   --audit)
     source_gate
     "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/north-topic19-ifeo-audit.yml"
+    ;;
+  --exercise)
+    # Starts with an applied candidate and leaves evidence intact on failure.
+    source_gate
+    if test -z "${NORTH_RICKON_PASSWORD:-}"; then
+      if ! test -t 0; then
+        echo "NORTH_RICKON_PASSWORD is required for a non-interactive Kali run" >&2
+        exit 1
+      fi
+      read -r -s -p "Password for NORTH\\rickon.stark: " NORTH_RICKON_PASSWORD
+      printf '\n'
+      export NORTH_RICKON_PASSWORD
+    fi
+    test -n "$NORTH_RICKON_PASSWORD" || { echo "Empty Rickon password" >&2; exit 1; }
+    echo "NORTH_TOPIC19_KALI_EXERCISE=START"
+    bash "$ROOT/scripts/check-north-topic19-ifeo.sh" --validate
+    "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/north-topic19-ifeo-kali-proof.yml" -e '{"north_topic19_learner_test":true}'
+    for STEP in verify-exploit reset clean apply validate; do
+      echo "NORTH_TOPIC19_KALI_GATE=$STEP"
+      bash "$ROOT/scripts/check-north-topic19-ifeo.sh" "--$STEP"
+    done
+    echo "NORTH_TOPIC19_KALI_EXERCISE=PASS"
     ;;
   --apply|--validate|--verify-exploit|--reset|--clean)
     source_gate
