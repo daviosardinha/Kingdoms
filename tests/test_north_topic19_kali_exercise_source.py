@@ -118,9 +118,11 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
             '- [x] Multiple commands typed directly inside SYSTEM CMD',
             '- [x] Interactive CMD closed; scoped reset, clean validation',
             '- [ ] Repeat interactive exploit',
-            '- [ ] Validate other 19 implemented scenario fixtures',
-            '- [ ] Validate NORTH secure channel',
+            '- [x] All 19 existing implemented scenario vulnerable-state checks',
+            '- [x] NORTH secure channel, AD/DNS/time/trust',
             'Keep Candidate and draft PR',
+            'NORTH_TOPIC19_POSTCYCLE_ACCEPTANCE=PASS',
+            'Promotion decision',
             'Historical bounded proof (superseded)',
         ):
             with self.subTest(required=required):
