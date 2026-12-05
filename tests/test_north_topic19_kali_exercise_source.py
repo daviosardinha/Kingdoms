@@ -127,7 +127,9 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, release)
-        self.assertIn('KingdomSessionProof.txt', release)
+        # This document describes the *previous* live fixture; retain its
+        # historical filename rather than falsifying the observed runtime.
+        self.assertIn('KingdomIfeoProof.txt', release)
         self.assertIn('not created by the current interactive candidate', release)
         self.assertIn('--verify-exploit', release)
 
