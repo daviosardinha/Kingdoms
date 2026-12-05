@@ -78,23 +78,27 @@ class NorthTopic19IfeoSourceTests(unittest.TestCase):
         self.assertNotIn("Start-ScheduledTask", self.ifeo)
         self.assertNotIn("Start-Process", self.ifeo)
 
-    def test_proof_exercises_real_system_token_and_os_whoami(self):
+    def test_ifeo_launches_a_scoped_interactive_system_cmd(self):
         for phrase in (
             "WindowsIdentity.GetCurrent().IsSystem",
-            'psi.FileName = Path.Combine(Environment.SystemDirectory, "whoami.exe")',
-            'psi.Arguments = "/all"',
-            "psi.RedirectStandardOutput = true",
-            "TOKEN_SID=S-1-5-18",
-            "WHOAMI_EXIT=0",
-            "NORTH_TOPIC19_IFEO_SYSTEM_PROOF=PASS",
-            "Windows LPE",
+            'String.Equals(Environment.MachineName, "WS01"',
+            r"C:\Kingdom LPE\IFEO Hijacking\KingdomIfeoProof.exe",
+            '"KingdomIfeoTarget.exe"',
+            "RickonSession()",
+            "ExistingShell(session)",
+            "CreateProcessAsUser",
+            r"winsta0\default",
+            "NORTH_TOPIC19_IFEO_SYSTEM_CMD",
+            "GetOwnerSid",
+            "NORTH_TOPIC19_IFEO_SYSTEM_CMD_PROCESS=PASS",
         ):
             with self.subTest(phrase=phrase):
-                if phrase != "Windows LPE":
-                    self.assertIn(phrase, self.ifeo)
-        self.assertNotIn("System.Net", self.ifeo)
+                self.assertIn(phrase, self.ifeo)
+        self.assertIn("-OutputType WindowsApplication", self.ifeo)
+        self.assertIn("Get-CimInstance Win32_Process", self.ifeo)
+        self.assertNotIn('File.WriteAllText(', self.ifeo)
         self.assertNotIn("TcpListener", self.ifeo)
-        self.assertNotIn("CreateProcessAsUser", self.ifeo)
+        self.assertNotIn("System.Net", self.ifeo)
 
     def test_lifecycle_and_fail_closed_retirement(self):
         for marker in (
@@ -118,11 +122,12 @@ class NorthTopic19IfeoSourceTests(unittest.TestCase):
         self.assertNotIn("secedit.exe /configure", self.ifeo)
         self.assertNotIn("LsaAddAccountRights", self.ifeo)
         self.assertNotIn("DisableRealtimeMonitoring", self.ifeo)
+        self.assertIn("Close Topic 19 interactive SYSTEM CMD before reset", self.ifeo)
 
     def test_validate_is_not_interpreted_as_exploit_without_opt_in(self):
         self.assertIn("windows_lpe_ifeo_expect_exploit | bool", self.ifeo)
         self.assertIn("if ($expectExploit)", self.ifeo)
-        self.assertIn("IFEO debugger injection or SYSTEM execution output not observed", self.ifeo)
+        self.assertIn("Expected exactly one interactive-session SYSTEM CMD with the Topic 19 marker", self.ifeo)
         self.assertIn("IFEO registry ACL inherits unexpected rights", self.ifeo)
         self.assertIn("IFEO fixture directory inherits unsafe ACLs", self.ifeo)
 
