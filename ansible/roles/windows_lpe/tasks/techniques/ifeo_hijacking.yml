@@ -7,9 +7,9 @@
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
       $root = '{{ windows_lpe_ifeo_hijacking.root }}'
-      $target = Join-Path $root 'KingdomIfeoTarget.exe'
-      $proof = Join-Path $root 'KingdomIfeoProof.exe'
-      $result = Join-Path $root 'KingdomIfeoProof.txt'
+      $target = Join-Path $root 'KingdomInventoryAgent.exe'
+      $proof = Join-Path $root 'KingdomSessionHelper.exe'
+      $result = Join-Path $root 'KingdomSessionProof.txt'
       $marker = Join-Path $root 'state.json'
       $taskName = '{{ windows_lpe_ifeo_hijacking.task_name }}'
       $subkey = '{{ windows_lpe_ifeo_hijacking.registry_subkey }}'
@@ -19,9 +19,9 @@
           $machine.Domain -ine 'north.sevenkingdoms.local') {
           throw 'Topic 19 is restricted to NORTH WS01'
       }
-      if ($taskName -cne 'KingdomIfeoHeartbeat' -or
-          $subkey -cne 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomIfeoTarget.exe' -or
-          $root -ine 'C:\Kingdom LPE\IFEO Hijacking') {
+      if ($taskName -cne 'KingdomInventoryHeartbeat' -or
+          $subkey -cne 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomInventoryAgent.exe' -or
+          $root -ine 'C:\Kingdom LPE\Workstation Inventory') {
           throw 'Topic 19 fixture configuration differs from the reviewed scope'
       }
       foreach ($legacyName in @('NORTH_T19_BatchTokenProbe','NORTH_T19_BatchDiagnostic')) {
@@ -229,9 +229,9 @@
               if (!String.Equals(Environment.MachineName, "WS01", StringComparison.OrdinalIgnoreCase) ||
                   !WindowsIdentity.GetCurrent().IsSystem) return;
               if (!String.Equals(Path.GetFullPath(Assembly.GetExecutingAssembly().Location),
-                  @"C:\Kingdom LPE\IFEO Hijacking\KingdomIfeoProof.exe", StringComparison.OrdinalIgnoreCase)) return;
+                  @"C:\Kingdom LPE\Workstation Inventory\KingdomSessionHelper.exe", StringComparison.OrdinalIgnoreCase)) return;
               if (args == null || args.Length < 1 ||
-                  !String.Equals(Path.GetFileName(args[0].Trim('"')), "KingdomIfeoTarget.exe",
+                  !String.Equals(Path.GetFileName(args[0].Trim('"')), "KingdomInventoryAgent.exe",
                       StringComparison.OrdinalIgnoreCase)) return;
               RunFromTask();
           }
@@ -360,9 +360,9 @@
       $marker = Join-Path $root 'state.json'
       $taskName = '{{ windows_lpe_ifeo_hijacking.task_name }}'
       $subkey = '{{ windows_lpe_ifeo_hijacking.registry_subkey }}'
-      $target = Join-Path $root 'KingdomIfeoTarget.exe'
-      $proof = Join-Path $root 'KingdomIfeoProof.exe'
-      $result = Join-Path $root 'KingdomIfeoProof.txt'
+      $target = Join-Path $root 'KingdomInventoryAgent.exe'
+      $proof = Join-Path $root 'KingdomSessionHelper.exe'
+      $result = Join-Path $root 'KingdomSessionProof.txt'
       $expectedDebugger = '"' + $proof + '"'
       $expectExploit = '{{ windows_lpe_ifeo_expect_exploit | bool | ternary("true", "false") }}' -eq 'true'
       $machine = Get-CimInstance Win32_ComputerSystem
@@ -495,8 +495,8 @@
       $marker = Join-Path $root 'state.json'
       $taskName = '{{ windows_lpe_ifeo_hijacking.task_name }}'
       $subkey = '{{ windows_lpe_ifeo_hijacking.registry_subkey }}'
-      $target = Join-Path $root 'KingdomIfeoTarget.exe'
-      $proof = Join-Path $root 'KingdomIfeoProof.exe'
+      $target = Join-Path $root 'KingdomInventoryAgent.exe'
+      $proof = Join-Path $root 'KingdomSessionHelper.exe'
       $expectedDebugger = '"' + $proof + '"'
       $machine = Get-CimInstance Win32_ComputerSystem
       if ($env:COMPUTERNAME -ine 'WS01' -or -not $machine.PartOfDomain -or
@@ -538,7 +538,7 @@
       if ($activeConsoles.Count -gt 0) {
           throw 'Close Topic 19 interactive SYSTEM CMD before reset; refusing orphaned shell'
       }
-      $allowed = @('KingdomIfeoTarget.exe','KingdomIfeoProof.exe','KingdomIfeoProof.txt','state.json')
+      $allowed = @('KingdomInventoryAgent.exe','KingdomSessionHelper.exe','KingdomSessionProof.txt','state.json')
       $unexpected = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -notin $allowed -or $_.PSIsContainer })
       if ($unexpected.Count -ne 0) { throw 'Unexpected files in IFEO fixture; refusing recursive cleanup' }
 
