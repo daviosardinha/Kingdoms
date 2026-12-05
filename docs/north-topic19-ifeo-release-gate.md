@@ -71,6 +71,13 @@ The independently scheduled SYSTEM task must then produce the protected
 `--clean`, `--apply`, and `--validate` in order. If any gate fails it stops
 without asserting completion or blindly resetting the evidence.
 
+On a rejected token, the playbook prints `NORTH_TOPIC19_TOKEN_INTEGRITY_SID` and
+`NORTH_TOPIC19_TOKEN_INTEGRITY_NAME` from the native Ansible Windows token
+inspector. Medium is `S-1-16-8192`; high is `S-1-16-12288`.
+Do not bypass a high/unknown integrity result. Stop and inspect the
+runas token before attempting the learner proof again. The inspection is
+read-only and any failure prevents the Registry write and reset.
+
 Expected end marker: `NORTH_TOPIC19_KALI_EXERCISE=PASS`.
 That marker is **not** a substitute for checking Windows security controls
 and non-interference with other topics before promoting the candidate.
