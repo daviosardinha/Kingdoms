@@ -1,8 +1,9 @@
 # NORTH Topic 19 — IFEO candidate / operator acceptance gate
 
 **Status:** interactive SYSTEM CMD and one complete reset/clean/reapply/validate cycle
-**validated on NORTH WS01 on 2026-12-05**. Keep Candidate and draft PR until
-post-cycle non-interference/security baseline and repeatability gates pass.
+**validated on NORTH WS01 on 2026-12-05**. All 19 existing fixtures and the
+NORTH AD/WS01 security baselines also passed a unified post-cycle audit.
+Keep Candidate and draft PR until promotion and fresh-install impact are reviewed.
 
 **Scope:** NORTH WS01, NORTH\rickon.stark, one dedicated IFEO key for
 KingdomIfeoTarget.exe, one registered SYSTEM task named KingdomIfeoHeartbeat,
@@ -242,6 +243,41 @@ and configuration non-interference check, **not an additional independent
 interactive SYSTEM demonstration**. Any failure must be investigated using
 the saved stage log before retrying or promoting.
 
+## Actual unified post-cycle result — 2026-12-05
+
+The operator executed the consolidated acceptance command from the exact Topic 19
+feature checkout on commit `e22fb82b76dc469ff90bd47bd3c7d18e217df4c9`.
+Every stage reported PASS, with final markers:
+
+~~~text
+[PASS] source
+[PASS] implemented-19
+[PASS] ifeo-candidate
+[PASS] ws01-security
+[PASS] ad-health
+NORTH_TOPIC19_IMPLEMENTED_FIXTURES=19/19
+NORTH_TOPIC19_IFEO_CANDIDATE=VULNERABLE
+NORTH_TOPIC19_POSTCYCLE_SCOPE=VALIDATE_ONLY
+NORTH_TOPIC19_POSTCYCLE_ACCEPTANCE=PASS
+~~~
+
+Operator-side evidence:
+`/home/stark/Kingdoms-evidence/north-t19-postcycle-qG8ESPiO`.
+
+This was **vulnerable-state configuration validation** for the 19 existing
+techniques, not a second exploit of those techniques. The candidate's
+interactive SYSTEM CMD and reversible lifecycle were proved earlier in
+this same qualification sequence. The existing stored RunAs validation
+temporarily grants/restores `SeBatchLogonRight`.
+
+**Promotion decision:** Keep `ifeo_hijacking` as a Candidate pending
+a controlled code review of the new default installation profile and a
+fresh-install integration test. Promoting it would make all future
+`full-lpe` installations seed the IFEO fixture automatically; passing
+this already-provisioned WS01 runtime does not by itself prove a clean
+install succeeds. An optional second interactive exploit after reapply
+can further establish repeatability without changing the present result.
+
 ## Acceptance holds
 
 - [x] Rickon's genuine non-admin Medium-integrity RDP token and exact IFEO SetValue observed.
@@ -251,8 +287,8 @@ the saved stage log before retrying or promoting.
 - [x] Multiple commands typed directly inside SYSTEM CMD; identity, privileges, hostname, echo and returning prompt captured.
 - [x] Interactive CMD closed; scoped reset, clean validation, reapply and final vulnerable validation passed.
 - [ ] Repeat interactive exploit from the newly re-applied clean-start fixture if required for repeatability.
-- [ ] Validate other 19 implemented scenario fixtures are unchanged after the cycle.
-- [ ] Validate NORTH secure channel, UAC, Defender, Firewall, RDP and WinRM after the cycle.
+- [x] All 19 existing implemented scenario vulnerable-state checks passed after the Topic 19 lifecycle.
+- [x] NORTH secure channel, AD/DNS/time/trust, Rickon RDP, UAC, Defender and Firewall passed after the lifecycle.
 - [ ] Only after remaining checks: update the Notion learner lesson, promote from Candidate and review PR for merging.
 
 ## Historical bounded proof (superseded)
