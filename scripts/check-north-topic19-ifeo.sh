@@ -25,7 +25,7 @@ if test -f "$ROOT/globalsettings.ini"; then INV+=(-i "$ROOT/globalsettings.ini")
 export ANSIBLE_CONFIG="$ROOT/ansible/ansible.cfg"
 
 source_gate() {
-  python3 -m unittest -v tests.test_north_topic19_ifeo_source
+  python3 -m unittest -v tests.test_north_topic19_ifeo_source tests.test_north_topic19_kali_exercise_source
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/windows-lpe.yml"
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-audit.yml"
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-kali-proof.yml"
