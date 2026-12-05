@@ -50,7 +50,33 @@ The fixture registers a SYSTEM task that launches a protected dedicated
 executable every minute. Initially the dedicated IFEO Debugger value is
 *absent*. A candidate vulnerability is not yet a proven exploit.
 
-## Learner attempt, Rickon's original unelevated PowerShell on WS01
+## Preferred Kali-only end-to-end proof
+
+Once the candidate is already applied and vulnerable-state validation passed,
+run the entire learner proof and reversible lifecycle from Kali:
+
+~~~bash
+cd "$HOME/kingdoms-topic19-ifeo-pilot"
+git pull --ff-only origin feature/north-topic19-ifeo-pilot-20261205
+bash scripts/check-north-topic19-ifeo.sh --exercise
+~~~
+
+The script requests Rickon's password **on Kali** if
+`NORTH_RICKON_PASSWORD` is not already exported. It does not print that
+password. Windows `runas` uses this account for the narrow IFEO Registry
+value operation, checks the token is not Administrator/SYSTEM, and refuses
+an existing Debugger or proof result. No GUI/RDP session is required.
+The independently scheduled SYSTEM task must then produce the protected
+`whoami /all` report. The runner performs `--verify-exploit`, `--reset`,
+`--clean`, `--apply`, and `--validate` in order. If any gate fails it stops
+without asserting completion or blindly resetting the evidence.
+
+Expected end marker: `NORTH_TOPIC19_KALI_EXERCISE=PASS`.
+That marker is **not** a substitute for checking Windows security controls
+and non-interference with other topics before promoting the candidate.
+
+## Optional direct WS01 demonstration (not required for the Kali-only gate)
+
 
 First prove the starting token and inspect the task and Registry key:
 
@@ -114,7 +140,7 @@ key or touches other scheduled tasks.
 - [ ] Source tests and Ansible syntax checks pass on the PR head.
 - [ ] Read-only legacy residue audit passes on actual NORTH WS01.
 - [ ] Apply and vulnerable validation pass without changing other topics.
-- [ ] In Rickon's unelevated RDP session, Registry SetValue works; task remains read-only.
+- [ ] Kali-only Windows runas proof confirms Rickon's non-admin token and scoped Registry SetValue; task remains read-only.
 - [ ] Windows independently triggers the SYSTEM task and the IFEO Debugger redirection.
 - [ ] SYSTEM token SID and actual whoami /all stdout are independently observed.
 - [ ] Reset and clean validation pass with no missing/collateral scenario artifacts.
