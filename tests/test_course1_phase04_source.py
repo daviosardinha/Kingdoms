@@ -40,14 +40,18 @@ class Course1Phase04SourceTests(unittest.TestCase):
         self.assertIn("windows_lpe_action: apply", play)
         self.assertIn("windows_lpe_profile: full-lpe", play)
 
-    def test_all_twenty_lpe_scenarios_implemented_with_individual_role_files(self):
+    def test_all_twenty_lpe_catalog_entries_with_one_isolated_candidate(self):
         source = DEFAULTS.read_text(encoding="utf-8")
         catalog = yaml_sequence(source, "windows_lpe_catalog")
         promoted = yaml_sequence(source, "windows_lpe_implemented_techniques")
+        candidate = yaml_sequence(source, "windows_lpe_candidate_techniques")
         self.assertEqual(len(catalog), 20)
         self.assertEqual(len(set(catalog)), 20)
-        self.assertEqual(promoted, catalog)
-        self.assertRegex(source, r"(?m)^windows_lpe_candidate_techniques:\s*\[\]")
+        self.assertEqual(len(promoted), 19)
+        self.assertEqual(candidate, ['ifeo_hijacking'])
+        self.assertEqual(set(catalog), set(promoted + candidate))
+        self.assertNotIn('ifeo_hijacking', promoted)
+        self.assertIn('full-lpe: "{{ windows_lpe_implemented_techniques }}"', source)
         self.assertEqual({p.stem for p in TASKS.glob("*.yml")}, set(catalog))
         for technique in catalog:
             text = (TASKS / f"{technique}.yml").read_text(encoding="utf-8")
@@ -64,7 +68,8 @@ class Course1Phase04SourceTests(unittest.TestCase):
                 for action in ("apply", "reset", "validate"):
                     self.assertIn(f"'{action}'", text, technique)
         document = CATALOG.read_text(encoding="utf-8")
-        self.assertIn("20 techniques Implemented", document)
+        self.assertIn("19 techniques Implemented", document)
+        self.assertIn("1 Candidate", document)
         self.assertIn("APPLIED / VULNERABLE", document)
 
     def test_legacy_promoted_and_full_gates_are_not_north_safe(self):
