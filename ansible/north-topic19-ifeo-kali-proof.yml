@@ -13,6 +13,33 @@
           - ansible_become_password | length > 0
         fail_msg: 'Set NORTH_RICKON_PASSWORD and north_topic19_learner_test=true'
 
+    - name: Read Rickon's actual Windows token with the native Ansible inspector
+      ansible.windows.win_whoami:
+      become: true
+      become_method: runas
+      become_user: 'NORTH\rickon.stark'
+      become_flags: 'logon_type=interactive logon_flags=with_profile'
+      register: north_topic19_token
+
+    - name: Display the effective learner token without credentials
+      ansible.builtin.debug:
+        msg:
+          - "NORTH_TOPIC19_TOKEN_USER={{ north_topic19_token.account.domain_name }}\\{{ north_topic19_token.account.account_name }}"
+          - "NORTH_TOPIC19_TOKEN_INTEGRITY_SID={{ north_topic19_token.label.sid | default('MISSING') }}"
+          - "NORTH_TOPIC19_TOKEN_INTEGRITY_NAME={{ north_topic19_token.label.account_name | default('MISSING') }}"
+          - "NORTH_TOPIC19_TOKEN_LOGON={{ north_topic19_token.logon_type | default('UNKNOWN') }}"
+
+    - name: Fail closed unless Rickon's inspected token is medium integrity
+      ansible.builtin.assert:
+        that:
+          - north_topic19_token.account.domain_name | lower == 'north'
+          - north_topic19_token.account.account_name | lower == 'rickon.stark'
+          - north_topic19_token.label.sid | default('') == 'S-1-16-8192'
+        fail_msg: >-
+          Rickon's Windows runas token is not confirmed as medium integrity:
+          label={{ north_topic19_token.label.sid | default('MISSING') }}
+          account={{ north_topic19_token.account.domain_name }}\{{ north_topic19_token.account.account_name }}.
+          Do not continue with a higher-integrity or unverified learner token.
     - name: Test exact IFEO Debugger weakness as non-admin Rickon
       ansible.windows.win_powershell:
         script: |
@@ -29,11 +56,6 @@
           if ($identity.Name -ine 'NORTH\rickon.stark' -or $identity.IsSystem -or
               $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
               throw 'Operation did not execute under the expected non-admin Rickon token'
-          }
-          $tokenGroups = & "$env:windir\System32\whoami.exe" /groups 2>&1
-          if ($LASTEXITCODE -ne 0 -or
-              ([string]::Join([Environment]::NewLine, [string[]]$tokenGroups)) -notmatch 'S-1-16-8192') {
-              throw 'Rickon is not running with a medium-integrity token'
           }
           $root = 'C:\Kingdom LPE\IFEO Hijacking'
           $target = Join-Path $root 'KingdomIfeoProof.exe'
