@@ -104,6 +104,23 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         self.assertIn('exit 3', exercise)
 
 
+    def test_release_gate_does_not_confuse_file_proof_with_interactivity(self):
+        release = (ROOT / 'docs/north-topic19-ifeo-release-gate.md').read_text(encoding='utf-8')
+        for required in (
+            'Current qualification: bounded SYSTEM execution, not interactive access',
+            'NORTH_TOPIC19_INTERACTIVE_GATE=BLOCKED',
+            'Interactive acceptance contract',
+            'not yet implemented',
+            'S-1-16-8192',
+            'S-1-16-12288',
+            'bidirectional interactivity',
+            'Topic 19 remains Candidate',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, release)
+        self.assertIn('fixed', release)
+        self.assertIn('--verify-exploit', release)
+
 
 if __name__ == "__main__":
     unittest.main()
