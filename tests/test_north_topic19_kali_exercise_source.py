@@ -104,19 +104,23 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         self.assertIn('exit 3', exercise)
 
 
-    def test_release_gate_requires_live_interactive_system_cmd(self):
+    def test_release_gate_records_live_interactive_proof_but_blocks_promotion(self):
         release = (ROOT / 'docs/north-topic19-ifeo-release-gate.md').read_text(encoding='utf-8')
         for required in (
             'Current candidate: isolated local interactive SYSTEM CMD',
-            'Source implemented, Windows runtime NOT YET QUALIFIED',
+            'Interactive Windows runtime and first reversible lifecycle QUALIFIED',
             'NORTH_TOPIC19_IFEO_SYSTEM_CMD',
             'NORTH_TOPIC19_IFEO_SYSTEM_CMD_PROCESS=PASS',
             'winsta0',
             'S-1-16-8192',
             'S-1-5-18',
-            'typed commands',
-            'Close the shell',
-            'keep PR draft',
+            'NORTH_TOPIC19_INTERACTIVE_PASS',
+            '- [x] Multiple commands typed directly inside SYSTEM CMD',
+            '- [x] Interactive CMD closed; scoped reset, clean validation',
+            '- [ ] Repeat interactive exploit',
+            '- [ ] Validate other 19 implemented scenario fixtures',
+            '- [ ] Validate NORTH secure channel',
+            'Keep Candidate and draft PR',
             'Historical bounded proof (superseded)',
         ):
             with self.subTest(required=required):
