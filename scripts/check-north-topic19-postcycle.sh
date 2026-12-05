@@ -5,7 +5,7 @@ set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
-BRANCH=feature/north-topic19-ifeo-pilot-20261205
+BRANCH=feature/north-topic19-neutral-fixture-20261205
 die() { echo "[BLOCKED] $*" >&2; exit 1; }
 [[ $# -eq 1 && "$1" == --confirm-transient-right ]] ||
   die 'Usage: bash scripts/check-north-topic19-postcycle.sh --confirm-transient-right'
