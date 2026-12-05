@@ -73,6 +73,18 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         self.assertNotIn("SeDebugPrivilege", self.source)
         self.assertNotIn("cmd.exe", self.source)
 
+    def test_token_diagnostic_is_read_only_and_kali_invokable(self):
+        audit = (ROOT / "ansible/north-topic19-token-audit.yml").read_text(encoding="utf-8")
+        play = yaml.safe_load(audit)
+        self.assertEqual(len(play), 1)
+        self.assertEqual(play[0]["hosts"], "ws01")
+        self.assertIn("ansible.windows.win_whoami", audit)
+        self.assertIn("NORTH_TOPIC19_TOKEN_ADMINISTRATORS=", audit)
+        self.assertIn("NORTH_TOPIC19_TOKEN_DIAGNOSTIC=PASS", audit)
+        self.assertIn("--diagnose-token", self.script)
+        self.assertIn("north-topic19-token-audit.yml", self.script)
+        for forbidden in ("SetValue(", "Start-ScheduledTask", "Register-ScheduledTask", "Unregister-ScheduledTask", "Remove-Item", "SeDebugPrivilege=enabled", "LsaAddAccountRights"):
+            self.assertNotIn(forbidden, audit)
     def test_runner_performs_verification_before_cleanup(self):
         expected = (
             "--exercise",
