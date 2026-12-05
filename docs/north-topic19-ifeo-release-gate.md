@@ -200,6 +200,48 @@ The final reapplication leaves Topic 19 ready for a second learner run.
 These data confirm the **single-topic lifecycle**, not global non-interference:
 the other techniques were skipped by the exact Topic 19 selection.
 
+## One-shot post-cycle acceptance (preferred final gate)
+
+The dedicated `scripts/check-north-topic19-postcycle.sh` combines all remaining
+checks in a single fail-fast execution from the isolated Topic 19 Kali checkout.
+It uses the *current* role manifest (19 Implemented plus one separate IFEO
+Candidate); do **not** substitute the old Phase 04 runner, which still references
+the retired `sebackup_privilege` technique.
+
+~~~bash
+cd "$HOME/kingdoms-topic19-ifeo-pilot" &&
+git pull --ff-only origin feature/north-topic19-ifeo-pilot-20261205 &&
+bash scripts/check-north-topic19-postcycle.sh --confirm-transient-right
+~~~
+
+The explicit `--confirm-transient-right` acknowledges that the existing
+`stored_runas_credentials` validation temporarily adds `SeBatchLogonRight`
+and restores the original state in its Ansible `always` block. Apart from
+this built-in, reversible verification exception, the runner invokes only
+validation actions: it never resets/reapplies any scenario, changes VM mode,
+or runs an IFEO attack.
+
+Gates run in this order: source/syntax; exact full-lpe vulnerable-state check
+for **all 19** implemented techniques; exact IFEO vulnerable-state check;
+WS01 secure-channel/Rickon non-admin/UAC/Defender/Firewall; and
+WINTERFELL/CASTELBLACK/WS01 AD/DNS/time/trust health. Missing any required
+marker or a non-clean play recap fails the entire command.
+
+Expected end markers:
+
+~~~text
+NORTH_TOPIC19_IMPLEMENTED_FIXTURES=19/19
+NORTH_TOPIC19_IFEO_CANDIDATE=VULNERABLE
+NORTH_TOPIC19_POSTCYCLE_SCOPE=VALIDATE_ONLY
+NORTH_TOPIC19_POSTCYCLE_ACCEPTANCE=PASS
+~~~
+
+Private logs, stage outcomes and `summary.txt` are saved under
+`~/Kingdoms-evidence/north-t19-postcycle-*/`. An overall PASS is a source
+and configuration non-interference check, **not an additional independent
+interactive SYSTEM demonstration**. Any failure must be investigated using
+the saved stage log before retrying or promoting.
+
 ## Acceptance holds
 
 - [x] Rickon's genuine non-admin Medium-integrity RDP token and exact IFEO SetValue observed.
