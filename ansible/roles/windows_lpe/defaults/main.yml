@@ -40,16 +40,12 @@ windows_lpe_catalog:
   - hardcoded_application_credentials
   - stored_runas_credentials
   - stored_winlogon_credentials
-  - serestore_privilege
   - seimpersonate_privilege
   - writable_program_directory
   - insecure_service_registry
 
-# NORTH historical scenarios previously completed fixture lifecycle testing.
-# SeRestorePrivilege is a new candidate until its real learner-context escalation,
-# original-file restoration and full apply/reset gates pass on NORTH WS01.
-windows_lpe_candidate_techniques:
-  - serestore_privilege
+# Topic 19 IFEO hijacking remains planned and is not enabled in the active roles.
+windows_lpe_candidate_techniques: []
 
 windows_lpe_implemented_techniques:
   - unquoted_service_path
@@ -93,8 +89,7 @@ windows_lpe_profiles:
     - writable_startup_folder
     - insecure_service_registry
   token-abuse:
-    - serestore_privilege
-    - seimpersonate_privilege
+      - seimpersonate_privilege
   mixed:
     - unquoted_service_path
     - weak_service_binary_permissions
@@ -209,12 +204,6 @@ windows_lpe_stored_winlogon_credentials:
   password: 'Kingdom-Autologon-2026!'
   root: 'C:\Kingdom LPE\Winlogon Credentials'
   backup_file: 'C:\Kingdom LPE\Winlogon Credentials\winlogon-backup.json'
-
-windows_lpe_serestore_privilege:
-  target_account: 'NORTH\rickon.stark'
-  right: SeRestorePrivilege
-  root: 'C:\Kingdom LPE\User Rights\SeRestorePrivilege'
-  state_file: 'C:\Kingdom LPE\User Rights\SeRestorePrivilege\state.json'
 
 windows_lpe_seimpersonate_privilege:
   target_account: 'NORTH\rickon.stark'
