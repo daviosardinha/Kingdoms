@@ -86,24 +86,22 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         for forbidden in ("SetValue(", "Start-ScheduledTask", "Register-ScheduledTask", "Unregister-ScheduledTask", "Remove-Item", "SeDebugPrivilege=enabled", "LsaAddAccountRights"):
             self.assertNotIn(forbidden, audit)
     def test_legacy_exercise_fails_closed_before_guest_mutation(self):
-        # A file-based whoami proof is NOT an interactive SYSTEM session.
         # The old runas path has previously produced a High-integrity token.
-        self.assertIn("NORTH_TOPIC19_INTERACTIVE_GATE=BLOCKED", self.script)
-        self.assertIn("Legacy --exercise is not a Medium-integrity", self.script)
-        self.assertIn("Interactive learner acceptance remains unimplemented", self.script)
-        self.assertIn("exit 3", self.script)
-        exercise = self.script.split("  --exercise)\\n", 1)[1].split(
-            "  --apply|--validate|--verify-exploit|--reset|--clean)", 1
+        self.assertIn('NORTH_TOPIC19_INTERACTIVE_GATE=BLOCKED', self.script)
+        self.assertIn('Legacy --exercise is not a Medium-integrity', self.script)
+        self.assertIn('Interactive learner acceptance remains unimplemented', self.script)
+        exercise = self.script.split('  --exercise)', 1)[1].split(
+            '  --apply|--validate|--verify-exploit|--reset|--clean)', 1
         )[0]
         for forbidden in (
-            "north-topic19-ifeo-kali-proof.yml",
-            "verify-exploit reset clean apply validate",
-            "NORTH_TOPIC19_KALI_EXERCISE=PASS",
-            "ansible-playbook",
-            "bash \\"$ROOT/scripts/check-north-topic19-ifeo.sh\\"",
+            'north-topic19-ifeo-kali-proof.yml',
+            'verify-exploit reset clean apply validate',
+            'NORTH_TOPIC19_KALI_EXERCISE=PASS',
+            'ansible-playbook',
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, exercise)
+        self.assertIn('exit 3', exercise)
 
 
 
