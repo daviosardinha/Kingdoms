@@ -36,12 +36,12 @@ Candidate techniques require an exact `windows_lpe_techniques` selection plus `w
 | `hardcoded_application_credentials` | Credentials | **Implemented** | Readable application config contains a local-admin service credential |
 | `stored_runas_credentials` | Credentials | **Implemented** | Rickon's Credential Manager stores a RunAs-compatible Interactive Logon credential for a dedicated local administrator |
 | `stored_winlogon_credentials` | Credentials / Registry | **Implemented** | Plaintext Winlogon DefaultPassword for a dedicated local administrator |
-| `ifeo_hijacking` | Registry / IFEO | **Planned** | Replace Topic 19 with a scoped IFEO Debugger misconfiguration. No implementation or live SYSTEM result exists yet; keep excluded from Ansible technique selection until validated |
+| `ifeo_hijacking` | Registry / IFEO | **Candidate (source-only)** | Scoped custom executable, read-only SYSTEM heartbeat task, and user-writable IFEO Debugger value. Apply/reset and fixed `whoami /all` proof require live WS01 qualification. Exact selection and opt-in mandatory. |
 | `seimpersonate_privilege` | User rights / Tokens | **Implemented** | `NORTH\\rickon.stark` receives SeImpersonatePrivilege through a scoped LSA account-right assignment |
 | `writable_program_directory` | Filesystem / Services | **Implemented** | Protected LocalSystem service binary is replaceable through writable Program Files directory rights |
 | `insecure_service_registry` | Registry / Services | **Implemented** | Users can alter a custom registry value consumed by a LocalSystem service as an executable path |
 
-The curriculum lists 20 exercises, including two logon-persistence scenarios. Currently 19 fixtures remain implemented, and Topic 19 IFEO hijacking is planned but has no implementation or live WS01 qualification. Patch/build-dependent kernel CVEs are outside this catalog.
+The curriculum lists 20 exercises, including two logon-persistence scenarios. Currently 19 fixtures remain implemented, and Topic 19 IFEO hijacking is a source candidate without live WS01 qualification. Patch/build-dependent kernel CVEs are outside this catalog.
 
 ## Historical 20-technique promotion checkpoint (September 2026)
 
@@ -60,7 +60,7 @@ source gate
 
 The final runtime state was deliberately left with all 20 techniques **APPLIED / VULNERABLE** for training. The final vulnerable-state batch completed with `unreachable=0` and `failed=0`, and the post-cycle WS01 baseline confirmed the domain secure channel, Rickon rights, RDP/WinRM reachability, UAC, Windows Firewall, Defender, and Windows evaluation grace remained healthy.
 
-Historical checkpoint only. The previous SeRestorePrivilege replacement was rejected after interactive-token and self-service batch-task testing. Topic 19 IFEO hijacking is planned and excluded from the active Ansible profiles.
+Historical checkpoint only. The previous SeRestorePrivilege replacement was rejected after interactive-token and self-service batch-task testing. Topic 19 IFEO hijacking is a candidate excluded from normal profiles until the complete local regression passes.
 
 ## Compatibility notes
 
@@ -78,8 +78,8 @@ All resets remain scoped to their own artifacts/accounts/services/settings and d
 
 - 20-technique catalog committed;
 - **19 techniques Implemented**;
-- **0 Candidate**;
-- **1 Planned** (Topic 19 IFEO; not selectable);
-- the September 2026 20-scenario set was previously live on WS01 for training. Topic 19's IFEO replacement is planned and is not qualified for delivery;
+- **1 Candidate** (Topic 19 IFEO; explicit opt-in only);
+- **0 Planned**;
+- the September 2026 20-scenario set was previously live on WS01 for training. Topic 19's IFEO replacement is a candidate and is not yet qualified for delivery;
 - normal scenario profiles can now be used without candidate opt-in;
 - Defender, UAC and Windows Firewall are not globally weakened.
