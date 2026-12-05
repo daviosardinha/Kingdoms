@@ -37,7 +37,7 @@ TECHNIQUES = (
     ("16", "writable_startup_folder", "Common Startup folder"),
     ("17", "registry_run_keys", "HKLM Run value"),
     ("18", "always_install_elevated", "AlwaysInstallElevated"),
-    ("19", "ifeo_hijacking", "Image File Execution Options (planned)"),
+    ("19", "ifeo_hijacking", "Image File Execution Options (candidate)"),
     ("20", "seimpersonate_privilege", "SeImpersonatePrivilege"),
 )
 EXPECTED = {name for _, name, _ in TECHNIQUES}
@@ -51,14 +51,6 @@ def source_audit():
     catalog = defaults.split("windows_lpe_catalog:", 1)[1].split("\nwindows_lpe_candidate_techniques:", 1)[0]
     results = []
     for number, name, title in TECHNIQUES:
-        if number == "19":
-            results.append({
-                "topic": number, "technique": name, "title": title,
-                "source": "PLANNED", "configuration": "NOT_RUN",
-                "interactive_system": "NOT_RUN",
-                "details": ["IFEO replacement is not implemented or validated"]
-            })
-            continue
         path = ROOT / "ansible/roles/windows_lpe/tasks/techniques" / (name + ".yml")
         failures = []
         if not path.is_file():
@@ -82,6 +74,7 @@ def source_audit():
             failures.append("Vulnerable-state validation marker missing")
         results.append({
             "topic": number, "technique": name, "title": title,
+            "status": "CANDIDATE" if number == "19" else "IMPLEMENTED",
             "source": "PASS" if not failures else "FAIL",
             "configuration": "NOT_RUN",
             "interactive_system": "NOT_RUN",
@@ -131,6 +124,12 @@ def configuration_audit(records, provider):
         if record["source"] != "PASS":
             record["configuration"] = "BLOCKED_SOURCE"
             continue
+        if record.get("status") == "CANDIDATE":
+            record["configuration"] = "DEFERRED_CANDIDATE"
+            record["details"].append(
+                "IFEO requires the standalone exact-selection WS01 pilot with explicit opt-in"
+            )
+            continue
         per_topic = command + ["-e", json.dumps({
             "windows_lpe_techniques": [record["technique"]],
             "windows_lpe_allow_candidate": False,
@@ -159,7 +158,8 @@ def write_report(records, mode):
         "mode": mode,
         "scope": "NORTH WS01 only",
         "status_semantics": {
-            "source_PASS": "Technique source and static validation markers are present",
+            "source_PASS": "Technique source and static validation markers are present; candidate is not live qualified",
+            "configuration_DEFERRED_CANDIDATE": "Candidate excluded from legacy all-topic guest validation",
             "configuration_PASS": "Existing source-based Ansible validation accepted current WS01 state",
             "interactive_system_NOT_RUN": "No interactive SYSTEM exploitation was attempted"
         },
@@ -194,7 +194,10 @@ def main(argv=None):
     print("\nReport:", report)
     print("No interactive SYSTEM exploitation was attempted.")
     source_fail = any(r["source"] not in ("PASS", "PLANNED") for r in records)
-    config_fail = args.mode == "configuration" and any(r["source"] == "PASS" and r["configuration"] != "PASS" for r in records)
+    config_fail = args.mode == "configuration" and any(
+        r["source"] == "PASS" and r.get("status") != "CANDIDATE"
+        and r["configuration"] != "PASS" for r in records
+    )
     return 1 if source_fail or config_fail else 0
 
 
