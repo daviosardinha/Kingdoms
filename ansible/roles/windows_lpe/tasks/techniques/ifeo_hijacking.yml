@@ -24,6 +24,11 @@
           $root -ine 'C:\Kingdom LPE\IFEO Hijacking') {
           throw 'Topic 19 fixture configuration differs from the reviewed scope'
       }
+      foreach ($legacyName in @('NORTH_T19_BatchTokenProbe','NORTH_T19_BatchDiagnostic')) {
+          if (Get-ScheduledTask -TaskName $legacyName -ErrorAction SilentlyContinue) {
+              throw "Retired Topic 19 diagnostic task still exists: $legacyName; audit first"
+          }
+      }
       if (Test-Path -LiteralPath 'C:\Kingdom LPE\User Rights\SeRestorePrivilege') {
           throw 'Legacy Topic 19 SeRestorePrivilege fixture still exists; audit first'
       }
@@ -272,7 +277,10 @@
           catch { continue }
           if ($sid -in @('S-1-5-32-545','S-1-5-11','S-1-1-0') -and
               $ace.AccessControlType -eq 'Allow' -and
-              (($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Modify) -ne 0)) {
+              ((($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Write) -ne 0) -or
+               (($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Delete) -ne 0) -or
+               (($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ChangePermissions) -ne 0) -or
+               (($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::TakeOwnership) -ne 0))) {
               throw 'Learners can change protected IFEO proof artifacts'
           }
       }
