@@ -27,6 +27,9 @@ def test_source_gate_covers_every_role_without_claiming_execution():
     records = validator.source_audit()
     assert len(records) == 20
     assert all(row["source"] == "PASS" for row in records), records
+    assert [row["status"] for row in records].count("CANDIDATE") == 1
+    assert records[18]["technique"] == "ifeo_hijacking"
+    assert records[18]["status"] == "CANDIDATE"
     assert all(row["configuration"] == "NOT_RUN" for row in records)
     assert all(row["interactive_system"] == "NOT_RUN" for row in records)
 
