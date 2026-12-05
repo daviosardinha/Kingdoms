@@ -451,18 +451,27 @@
           } finally { $key.Dispose() }
       } finally { $base.Dispose() }
       if ($expectExploit) {
-          if ($debugger -cne $expectedDebugger -or
-              -not (Test-Path -LiteralPath $result -PathType Leaf)) {
-              throw 'IFEO debugger injection or SYSTEM execution output not observed'
+          if ($debugger -cne $expectedDebugger) {
+              throw 'IFEO Debugger does not reference the dedicated console launcher'
           }
-          $text = Get-Content -LiteralPath $result -Raw -ErrorAction Stop
-          if ($text -notmatch 'NORTH_TOPIC19_IFEO_EXECUTION=SYSTEM' -or
-              $text -notmatch 'TOKEN_SID=S-1-5-18' -or
-              $text -notmatch 'WHOAMI_EXIT=0' -or
-              $text -notmatch 'S-1-5-18') {
-              throw 'Fixed SYSTEM whoami output could not be verified'
+          # Verify the interactive CMD process under SYSTEM, not a file marker.
+          # The instructor must still observe bidirectional command input/output
+          # from Rickon's RDP desktop before accepting the learner outcome.
+          $candidates = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
+              Where-Object { $_.CommandLine -match 'NORTH_TOPIC19_IFEO_SYSTEM_CMD' })
+          $observed = @()
+          foreach ($candidate in $candidates) {
+              $owner = Invoke-CimMethod -InputObject $candidate -MethodName GetOwnerSid -ErrorAction Stop
+              if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq 'S-1-5-18' -and
+                  [int]$candidate.SessionId -gt 0) {
+                  $observed += $candidate
+              }
           }
-          Write-Output 'NORTH_TOPIC19_IFEO_SYSTEM_PROOF=PASS'
+          if ($observed.Count -ne 1) {
+              throw 'Expected exactly one interactive-session SYSTEM CMD with the Topic 19 marker'
+          }
+          Write-Output ('NORTH_TOPIC19_IFEO_SYSTEM_CMD_PROCESS=PASS|pid=' +
+              $observed[0].ProcessId + '|session=' + $observed[0].SessionId)
       }
       Write-Output 'WINDOWS_LPE_IFEO_HIJACKING=VULNERABLE'
   register: windows_lpe_ifeo_hijacking_vulnerable
@@ -522,6 +531,12 @@
               (Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash -ne $entry.Hash) {
               throw "IFEO original binary modified; restore before reset: $($entry.Path)"
           }
+      }
+      # Require the learner to close the interactive SYSTEM console before reset.
+      $activeConsoles = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
+          Where-Object { $_.CommandLine -match 'NORTH_TOPIC19_IFEO_SYSTEM_CMD' })
+      if ($activeConsoles.Count -gt 0) {
+          throw 'Close Topic 19 interactive SYSTEM CMD before reset; refusing orphaned shell'
       }
       $allowed = @('KingdomIfeoTarget.exe','KingdomIfeoProof.exe','KingdomIfeoProof.txt','state.json')
       $unexpected = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -notin $allowed -or $_.PSIsContainer })
