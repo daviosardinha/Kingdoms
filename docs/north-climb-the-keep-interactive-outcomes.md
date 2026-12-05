@@ -1,6 +1,6 @@
 # NORTH Climb the Keep: Topics 14-20 execution outcome gates
 
-Status: **Topics 14–15 have learner-reported interactive SYSTEM proof and Topic 18 has independent repeatability evidence. Topic 19 is being replaced with IFEO, not implemented.** Do not merge unvalidated Topic 19 code into `main`.
+Status: **Topics 14–15 have learner-reported interactive SYSTEM proof and Topic 18 has independent repeatability evidence. Topic 19 IFEO source is a candidate with a new local interactive CMD pilot; live qualification is pending.** Do not merge unvalidated Topic 19 code into `main`.
 
 ## Operating contract
 
@@ -19,7 +19,7 @@ Status: **Topics 14–15 have learner-reported interactive SYSTEM proof and Topi
 | 16: Common Startup | Establish logon persistence through a writable common Startup entry | Learner observed fresh logon CMD as `NORTH\rickon.stark`, then removed planted entry | **Persistence demonstrated**; not SYSTEM privilege escalation |
 | 17: HKLM Run | Establish logon persistence by hijacking a machine-wide Run value | Learner observed fresh logon CMD as `NORTH\rickon.stark`; original Run value restored | **Persistence demonstrated**; final temporary-file cleanup evidence to confirm |
 | 18: AlwaysInstallElevated | Install a reviewed per-machine MSI as non-admin Rickon, triggering deferred/no-impersonation Type 3090 action | Confirmed live on NORTH WS01: Rickon installer exited 0; action executed; independent SYSTEM CMD owner and fresh process verified (repeat run PID 3992); uninstall removed installed EXE and Registry marker; MSI staging cleanup passed | **Validated exploit and repeatability** on NORTH WS01, no changes to main |
-| 19: IFEO Debugger Hijacking | Investigate a narrowly scoped IFEO configuration writable by Rickon and demonstrate a privileged process launch without weakening UAC | Discoverable Registry ACL, original value backup, controlled SYSTEM process proof, restoration, repeatability | **Planned**: no source fixture, no live exploit or rollback qualification |
+| 19: IFEO Debugger Hijacking | Rickon modifies dedicated IFEO Debugger as a Medium-integrity user; independent SYSTEM task displays new SYSTEM CMD in Rickon's RDP session | Registry64 SetValue, actual interactive `whoami`/`hostname`/`whoami /priv`, independent process SID and session, safe teardown and reapply | **Candidate**: historical file proof validated 2026-12-05; new interactive CMD implementation source-tested, live runtime pending |
 | 20: SeImpersonatePrivilege | Find an authenticated privileged impersonation token from a deliberate isolated fixture, then prove process identity | Verified token source, acquisition permissions and independent SYSTEM CMD token check | **Blocked**: privileged interaction and token-to-process chain not qualified |
 
 ## Scheduled-task implementation
@@ -42,20 +42,28 @@ The opt-in staging playbook is `ansible/north-kingdom-shell-pilot.yml`. It compi
 
 Topics 16 and 17 demonstrate logon persistence rather than privilege escalation. Topic 19 is planned as an IFEO SYSTEM escalation and must pass independent runtime and restoration proof before promotion.
 
-## Topic 19 replacement: IFEO Debugger Hijacking (planned)
+## Topic 19 replacement: IFEO Debugger Hijacking (candidate)
 
-The earlier SeRestorePrivilege candidate was retired because the privilege was assigned in local policy but absent from Rickon's freshly created interactive token. Rickon's attempted self-service S4U task registration returned Access denied. This did not provide a convincing, student-accessible LPE chain.
+The earlier SeRestorePrivilege attempt was rejected. Its source is retired and
+the IFEO candidate is separately opt-in, excluded from full-lpe and scoped
+to NORTH WS01.
 
-The feature branch no longer includes the abandoned SeRestorePrivilege apply, validate, reset, executable fixture, helper, staging runner or source-only regression test. The old test VM must still be reset explicitly using a checkout pinned to the prior implementation. Source removal alone does not remove machine-side LSA rights or task objects.
+On 2026-12-05 Rickon's genuine non-admin Medium-integrity RDP token was
+verified. He successfully wrote the dedicated Registry64 IFEO `Debugger`
+value, and an independent SYSTEM task generated a bounded file-based
+`whoami /all` proof. This did not provide an interactive terminal.
 
-IFEO acceptance criteria before implementation or promotion:
+The feature branch now includes a dedicated local interactive SYSTEM CMD
+launcher, using the existing NORTH `CreateProcessAsUser`/Rickon RDP-session
+pattern without modifying the shared KingdomShell executable. The
+intended result is a separate CMD window titled
+`NORTH_TOPIC19_IFEO_SYSTEM_CMD` in Rickon's RDP desktop, with
+real user-typed commands, rather than a static report file.
 
-1. Configure only a dedicated course-owned executable under a unique registry value. Never change IFEO settings for Windows core processes.
-2. Rickon must independently discover an insecure IFEO Registry ACL from a non-admin session, without being handed a value name.
-3. Demonstrate Rickon can change the intended value without administrative permission, using a backup of the original Registry state.
-4. Trigger the dedicated privileged executable through a mechanism that Rickon can reach without needing newly granted administrator or UAC-bypass rights.
-5. Verify the resulting process owner and fresh SYSTEM token independently of the trigger outcome.
-6. Restore the original IFEO Registry ACL and value; prove that normal execution is restored.
-7. Validate apply, vulnerable, reset, clean, reapply and cross-lab coexistence before moving the technique from Planned to Candidate/Implemented.
+**State:** source implementation and CI only; actual new CMD runtime
+proof, closure, scoped reset, clean validation, repeatability and full
+non-interference checks remain pending. Do not mark the Notion topic
+complete or merge the PR before those gates pass.
 
-The IFEO technique remains excluded from the active Ansible catalog and standard `full-lpe` profile until its implementation exists and has passed source checks.
+See `docs/north-topic19-ifeo-release-gate.md` for the detailed
+operator flow, expected process-verification marker and rollback.

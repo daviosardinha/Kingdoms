@@ -147,6 +147,9 @@
 - name: Manage stored Winlogon credential candidate
   ansible.builtin.include_tasks: techniques/stored_winlogon_credentials.yml
   when: [windows_lpe_action != 'status', "'stored_winlogon_credentials' in windows_lpe_requested_techniques"]
+- name: Manage NORTH Topic 19 IFEO candidate
+  ansible.builtin.include_tasks: techniques/ifeo_hijacking.yml
+  when: [windows_lpe_action != 'status', "'ifeo_hijacking' in windows_lpe_requested_techniques"]
 - name: Manage SeImpersonatePrivilege candidate
   ansible.builtin.include_tasks: techniques/seimpersonate_privilege.yml
   when: [windows_lpe_action != 'status', "'seimpersonate_privilege' in windows_lpe_requested_techniques"]

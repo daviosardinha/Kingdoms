@@ -1,0 +1,633 @@
+---
+# NORTH Topic 19 candidate. Scope: one custom IFEO basename and one SYSTEM task.
+# Never alter native Windows IFEO entries, global UAC, or shared launchers.
+- name: Apply NORTH Topic 19 IFEO candidate
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $root = '{{ windows_lpe_ifeo_hijacking.root }}'
+      $target = Join-Path $root 'KingdomIfeoTarget.exe'
+      $proof = Join-Path $root 'KingdomIfeoProof.exe'
+      $result = Join-Path $root 'KingdomIfeoProof.txt'
+      $marker = Join-Path $root 'state.json'
+      $taskName = '{{ windows_lpe_ifeo_hijacking.task_name }}'
+      $subkey = '{{ windows_lpe_ifeo_hijacking.registry_subkey }}'
+      $expectedDebugger = '"' + $proof + '"'
+      $machine = Get-CimInstance Win32_ComputerSystem
+      if ($env:COMPUTERNAME -ine 'WS01' -or -not $machine.PartOfDomain -or
+          $machine.Domain -ine 'north.sevenkingdoms.local') {
+          throw 'Topic 19 is restricted to NORTH WS01'
+      }
+      if ($taskName -cne 'KingdomIfeoHeartbeat' -or
+          $subkey -cne 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomIfeoTarget.exe' -or
+          $root -ine 'C:\Kingdom LPE\IFEO Hijacking') {
+          throw 'Topic 19 fixture configuration differs from the reviewed scope'
+      }
+      foreach ($legacyName in @('NORTH_T19_BatchTokenProbe','NORTH_T19_BatchDiagnostic')) {
+          if (Get-ScheduledTask -TaskName $legacyName -ErrorAction SilentlyContinue) {
+              throw "Retired Topic 19 diagnostic task still exists: $legacyName; audit first"
+          }
+      }
+      if (Test-Path -LiteralPath 'C:\Kingdom LPE\User Rights\SeRestorePrivilege') {
+          throw 'Legacy Topic 19 SeRestorePrivilege fixture still exists; audit first'
+      }
+      if (Get-ScheduledTask -TaskName 'KingdomRestoreTask' -ErrorAction SilentlyContinue) {
+          throw 'Legacy Topic 19 SYSTEM task still exists; audit first'
+      }
+      if (Test-Path -LiteralPath $root) { throw 'IFEO fixture already present; reset before reapply' }
+      if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+          throw 'IFEO task name collision; refusing overwrite'
+      }
+      $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+          [Microsoft.Win32.RegistryHive]::LocalMachine,
+          [Microsoft.Win32.RegistryView]::Registry64
+      )
+      $existing = $base.OpenSubKey($subkey, $false)
+      try {
+          if ($null -ne $existing) { throw 'Preexisting IFEO registry key; refusing overwrite' }
+      } finally {
+          if ($existing) { $existing.Dispose() }
+          $base.Dispose()
+      }
+
+      function Protect-LabDirectory([string] $path) {
+          $acl = Get-Acl -LiteralPath $path
+          $acl.SetAccessRuleProtection($true, $false)
+          foreach ($entry in @(
+              @{ Sid='S-1-5-18'; Rights=[System.Security.AccessControl.FileSystemRights]::FullControl },
+              @{ Sid='S-1-5-32-544'; Rights=[System.Security.AccessControl.FileSystemRights]::FullControl },
+              @{ Sid='S-1-5-32-545'; Rights=[System.Security.AccessControl.FileSystemRights]::ReadAndExecute }
+          )) {
+              $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+                  ([System.Security.Principal.SecurityIdentifier]::new($entry.Sid)),
+                  $entry.Rights,
+                  [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',
+                  [System.Security.AccessControl.PropagationFlags]::None,
+                  [System.Security.AccessControl.AccessControlType]::Allow
+              )
+              $acl.AddAccessRule($rule) | Out-Null
+          }
+          Set-Acl -LiteralPath $path -AclObject $acl
+      }
+
+      $createdRoot = $false
+      $createdKey = $false
+      $createdTask = $false
+      try {
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          $createdRoot = $true
+          Protect-LabDirectory $root
+          Copy-Item -LiteralPath "$env:windir\System32\whoami.exe" -Destination $target -ErrorAction Stop
+
+          # Dedicated local SYSTEM CMD launcher uses the proven NORTH RDP-session logic.
+          $source = @'
+      // Dedicated NORTH Topic 19 interactive SYSTEM CMD launcher.
+      // Restricted to WS01, the dedicated IFEO target, and Rickon's active RDP desktop.
+      // No network listener, command relay, credential collection, or file proof output.
+      using System;
+      using System.IO;
+      using System.Management;
+      using System.Reflection;
+      using System.Runtime.InteropServices;
+      using System.Security.Principal;
+      using System.ServiceProcess;
+      using System.Text;
+      using System.Threading;
+      
+      public static class KingdomIfeoConsole
+      {
+          const uint ALL = 0xF01FF, ENABLED = 2, NEW_CONSOLE = 0x10;
+          const string MARK = "NORTH_TOPIC19_IFEO_SYSTEM_CMD";
+          [StructLayout(LayoutKind.Sequential)] struct Luid { public uint Low; public int High; }
+          [StructLayout(LayoutKind.Sequential)] struct Privs { public uint Count; public Luid Luid; public uint Attributes; }
+          [StructLayout(LayoutKind.Sequential)] struct Wts { public int Id; public IntPtr Name; public int State; }
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+          struct Startup
+          {
+              public int cb; public string Reserved, Desktop, Title;
+              public int X, Y, Width, Height, XChars, YChars, Fill, Flags;
+              public short Show, ReservedBytes; public IntPtr Reserved2, Input, Output, Error;
+          }
+          [StructLayout(LayoutKind.Sequential)]
+          struct Child { public IntPtr Process, Thread; public int Pid, Tid; }
+      
+          [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+          [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+          [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(uint pid, out uint session);
+          [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint rights, out IntPtr token);
+          [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr token, uint rights, IntPtr attributes, int level, int type, out IntPtr duplicate);
+          [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int info, ref int data, int size);
+          [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool LookupPrivilegeValue(string host, string name, out Luid luid);
+          [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disable, ref Privs privileges, int length, IntPtr previous, IntPtr returned);
+          [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", CharSet = CharSet.Unicode, SetLastError = true)]
+          static extern bool CreateProcessAsUser(IntPtr token, string application, StringBuilder cmd,
+              IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr env,
+              string directory, ref Startup startup, out Child child);
+          [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsW", SetLastError = true)]
+          static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version, out IntPtr sessions, out int count);
+          [DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
+          static extern bool WTSQuerySessionInformation(IntPtr server, int session, int field, out IntPtr data, out int count);
+          [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr data);
+      
+          static string SessionText(int session, int field)
+          {
+              IntPtr p; int length;
+              if (!WTSQuerySessionInformation(IntPtr.Zero, session, field, out p, out length)) return "";
+              try { return p == IntPtr.Zero ? "" : Marshal.PtrToStringUni(p); }
+              finally { if (p != IntPtr.Zero) WTSFreeMemory(p); }
+          }
+          static int RickonSession()
+          {
+              IntPtr p; int count;
+              if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out p, out count)) return -1;
+              try
+              {
+                  int stride = Marshal.SizeOf(typeof(Wts));
+                  for (int i = 0; i < count; i++)
+                  {
+                      Wts s = (Wts)Marshal.PtrToStructure(IntPtr.Add(p, stride * i), typeof(Wts));
+                      if (s.Id > 0 && s.State == 0 &&
+                          String.Equals(SessionText(s.Id, 5), "rickon.stark", StringComparison.OrdinalIgnoreCase) &&
+                          String.Equals(SessionText(s.Id, 7), "NORTH", StringComparison.OrdinalIgnoreCase))
+                          return s.Id;
+                  }
+              }
+              finally { if (p != IntPtr.Zero) WTSFreeMemory(p); }
+              return -1;
+          }
+          static void Privilege(IntPtr token, string name)
+          {
+              Luid luid;
+              if (!LookupPrivilegeValue(null, name, out luid)) throw new InvalidOperationException(name);
+              Privs p = new Privs { Count = 1, Luid = luid, Attributes = ENABLED };
+              if (!AdjustTokenPrivileges(token, false, ref p, 0, IntPtr.Zero, IntPtr.Zero) ||
+                  Marshal.GetLastWin32Error() == 1300) throw new InvalidOperationException(name);
+          }
+          static bool ExistingShell(int session)
+          {
+              try
+              {
+                  using (ManagementObjectSearcher search = new ManagementObjectSearcher(
+                      "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='cmd.exe'"))
+                  using (ManagementObjectCollection results = search.Get())
+                      foreach (ManagementObject item in results)
+                          using (item)
+                          {
+                              string cmd = Convert.ToString(item["CommandLine"]);
+                              if (cmd.IndexOf(MARK, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                              uint ps;
+                              if (ProcessIdToSessionId(Convert.ToUInt32(item["ProcessId"]), out ps) && ps == (uint)session) return true;
+                          }
+              }
+              catch { /* Detection is best-effort if WMI is unavailable. */ }
+              return false;
+          }
+          static bool Spawn(int session)
+          {
+              IntPtr own = IntPtr.Zero, primary = IntPtr.Zero;
+              Child c = new Child();
+              try
+              {
+                  if (!OpenProcessToken(GetCurrentProcess(), ALL, out own)) return false;
+                  Privilege(own, "SeTcbPrivilege");
+                  Privilege(own, "SeAssignPrimaryTokenPrivilege");
+                  Privilege(own, "SeIncreaseQuotaPrivilege");
+                  if (!DuplicateTokenEx(own, ALL, IntPtr.Zero, 2, 1, out primary)) return false;
+                  if (!SetTokenInformation(primary, 12, ref session, sizeof(int))) return false;
+                  string dir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+                  string exe = Path.Combine(dir, "cmd.exe");
+                  Startup s = new Startup { cb = Marshal.SizeOf(typeof(Startup)), Desktop = @"winsta0\default", Title = MARK };
+                  StringBuilder command = new StringBuilder("\"" + exe + "\" /K \"title " + MARK + " && whoami\"");
+                  return CreateProcessAsUser(primary, exe, command, IntPtr.Zero, IntPtr.Zero, false,
+                      NEW_CONSOLE, IntPtr.Zero, dir, ref s, out c);
+              }
+              finally
+              {
+                  if (c.Thread != IntPtr.Zero) CloseHandle(c.Thread);
+                  if (c.Process != IntPtr.Zero) CloseHandle(c.Process);
+                  if (primary != IntPtr.Zero) CloseHandle(primary);
+                  if (own != IntPtr.Zero) CloseHandle(own);
+              }
+          }
+          static void RunFromTask()
+          {
+              for (int attempt = 0; attempt < 120; attempt++)
+              {
+                  int session = RickonSession();
+                  if (session >= 0)
+                  {
+                      if (!ExistingShell(session)) Spawn(session);
+                      return;
+                  }
+                  Thread.Sleep(1000);
+              }
+          }
+      
+          public static void Main(string[] args)
+          {
+              if (!String.Equals(Environment.MachineName, "WS01", StringComparison.OrdinalIgnoreCase) ||
+                  !WindowsIdentity.GetCurrent().IsSystem) return;
+              if (!String.Equals(Path.GetFullPath(Assembly.GetExecutingAssembly().Location),
+                  @"C:\Kingdom LPE\IFEO Hijacking\KingdomIfeoProof.exe", StringComparison.OrdinalIgnoreCase)) return;
+              if (args == null || args.Length < 1 ||
+                  !String.Equals(Path.GetFileName(args[0].Trim('"')), "KingdomIfeoTarget.exe",
+                      StringComparison.OrdinalIgnoreCase)) return;
+              RunFromTask();
+          }
+      }
+      '@
+          Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @('System.ServiceProcess.dll','System.Management.dll') -OutputAssembly $proof -OutputType WindowsApplication -ErrorAction Stop
+          if (-not (Test-Path -LiteralPath $proof -PathType Leaf)) { throw 'IFEO proof compilation missing executable' }
+          foreach ($path in @($target,$proof)) {
+              $bytes = [IO.File]::ReadAllBytes($path)
+              if ($bytes.Length -lt 512 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) {
+                  throw "Invalid scoped PE executable: $path"
+              }
+          }
+
+          $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+              [Microsoft.Win32.RegistryHive]::LocalMachine,
+              [Microsoft.Win32.RegistryView]::Registry64
+          )
+          try {
+              $key = $base.CreateSubKey($subkey, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree)
+              if (-not $key) { throw 'Cannot create dedicated IFEO key' }
+              $createdKey = $true
+              try {
+                  if ($key.ValueCount -ne 0 -or $key.SubKeyCount -ne 0) {
+                      throw 'IFEO key contains unexpected preexisting values'
+                  }
+                  $acl = $key.GetAccessControl()
+                  $acl.SetAccessRuleProtection($true, $false)
+                  foreach ($entry in @(
+                      @{ Sid='S-1-5-18'; Rights=[System.Security.AccessControl.RegistryRights]::FullControl },
+                      @{ Sid='S-1-5-32-544'; Rights=[System.Security.AccessControl.RegistryRights]::FullControl },
+                      @{ Sid='S-1-5-32-545'; Rights=[System.Security.AccessControl.RegistryRights]([int][System.Security.AccessControl.RegistryRights]::ReadKey -bor [int][System.Security.AccessControl.RegistryRights]::SetValue) }
+                  )) {
+                      $ace = New-Object System.Security.AccessControl.RegistryAccessRule(
+                          ([System.Security.Principal.SecurityIdentifier]::new($entry.Sid)),
+                          $entry.Rights,
+                          [System.Security.AccessControl.InheritanceFlags]::None,
+                          [System.Security.AccessControl.PropagationFlags]::None,
+                          [System.Security.AccessControl.AccessControlType]::Allow
+                      )
+                      $acl.AddAccessRule($ace) | Out-Null
+                  }
+                  $key.SetAccessControl($acl)
+              } finally { $key.Dispose() }
+          } finally { $base.Dispose() }
+
+          $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
+          $action = New-ScheduledTaskAction -Execute $target
+          $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+          $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+          Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
+          $createdTask = $true
+
+          # Read-only discovery for Rickon; no RUN, write, delete, or task ACL control.
+          $scheduler = New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          $task = $scheduler.GetFolder('\').GetTask($taskName)
+          $sd = [System.Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(7))
+          if (-not $sd.DiscretionaryAcl) { throw 'Missing SYSTEM task DACL' }
+          $rickon = ([System.Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([System.Security.Principal.SecurityIdentifier])
+          foreach ($ace in @($sd.DiscretionaryAcl)) {
+              if ($ace -is [System.Security.AccessControl.KnownAce] -and $ace.SecurityIdentifier -eq $rickon) {
+                  throw 'Unexpected Rickon task ACE; refusing alteration'
+              }
+          }
+          $reader = [System.Security.AccessControl.CommonAce]::new(
+              [System.Security.AccessControl.AceFlags]::None,
+              [System.Security.AccessControl.AceQualifier]::AccessAllowed,
+              [int]0x00120089, $rickon, $false, $null)
+          $sd.DiscretionaryAcl.InsertAce(0, $reader)
+          $task.SetSecurityDescriptor($sd.GetSddlForm([System.Security.AccessControl.AccessControlSections]::Access), 0)
+
+          [pscustomobject]@{
+              schema_version = 1
+              root = $root
+              task_name = $taskName
+              registry_subkey = $subkey
+              debugger = $expectedDebugger
+              target_sha256 = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+              proof_sha256 = (Get-FileHash -LiteralPath $proof -Algorithm SHA256).Hash
+          } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8 -ErrorAction Stop
+          $Ansible.Changed = $true
+          Write-Output 'WINDOWS_LPE_IFEO_HIJACKING=APPLIED'
+      }
+      catch {
+          $original = $_
+          # An incomplete first apply may only roll back resources created here.
+          if ($createdTask) {
+              Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction SilentlyContinue
+          }
+          if ($createdKey) {
+              $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+                  [Microsoft.Win32.RegistryHive]::LocalMachine,
+                  [Microsoft.Win32.RegistryView]::Registry64)
+              try {
+                  $parentName = $subkey.Substring(0, $subkey.LastIndexOf('\'))
+                  $childName = $subkey.Substring($subkey.LastIndexOf('\') + 1)
+                  $parent = $base.OpenSubKey($parentName, $true)
+                  try {
+                      if ($parent) {
+                          $key = $parent.OpenSubKey($childName, $true)
+                          try {
+                              if ($key -and $key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) {
+                                  $key.Dispose()
+                                  $key = $null
+                                  $parent.DeleteSubKey($childName, $false)
+                              }
+                          } finally { if ($key) { $key.Dispose() } }
+                      }
+                  } finally { if ($parent) { $parent.Dispose() } }
+              } finally { $base.Dispose() }
+          }
+          if ($createdRoot -and -not (Test-Path -LiteralPath $marker)) {
+              Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          throw $original
+      }
+  when: windows_lpe_action == 'apply'
+
+- name: Validate NORTH Topic 19 IFEO candidate and optional SYSTEM proof
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $root = '{{ windows_lpe_ifeo_hijacking.root }}'
+      $marker = Join-Path $root 'state.json'
+      $taskName = '{{ windows_lpe_ifeo_hijacking.task_name }}'
+      $subkey = '{{ windows_lpe_ifeo_hijacking.registry_subkey }}'
+      $target = Join-Path $root 'KingdomIfeoTarget.exe'
+      $proof = Join-Path $root 'KingdomIfeoProof.exe'
+      $result = Join-Path $root 'KingdomIfeoProof.txt'
+      $expectedDebugger = '"' + $proof + '"'
+      $expectExploit = '{{ windows_lpe_ifeo_expect_exploit | bool | ternary("true", "false") }}' -eq 'true'
+      $machine = Get-CimInstance Win32_ComputerSystem
+      if ($env:COMPUTERNAME -ine 'WS01' -or -not $machine.PartOfDomain -or
+          $machine.Domain -ine 'north.sevenkingdoms.local') { throw 'Topic 19 validation requires NORTH WS01' }
+      if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { throw 'Missing IFEO ownership manifest' }
+      $state = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+      if ($state.schema_version -ne 1 -or $state.root -ine $root -or
+          $state.task_name -cne $taskName -or $state.registry_subkey -cne $subkey -or
+          $state.debugger -cne $expectedDebugger) { throw 'Unexpected IFEO fixture ownership manifest' }
+      foreach ($p in @($target,$proof)) {
+          if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing IFEO fixture binary: $p" }
+      }
+      if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $state.target_sha256 -or
+          (Get-FileHash -LiteralPath $proof -Algorithm SHA256).Hash -ne $state.proof_sha256) {
+          throw 'IFEO fixture binary differs from original manifest'
+      }
+      $rootAcl = Get-Acl -LiteralPath $root
+      if (-not $rootAcl.AreAccessRulesProtected) { throw 'IFEO fixture directory inherits unsafe ACLs' }
+      foreach ($ace in $rootAcl.Access) {
+          try { $sid = $ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }
+          catch { continue }
+          if ($sid -in @('S-1-5-32-545','S-1-5-11','S-1-1-0') -and
+              $ace.AccessControlType -eq 'Allow' -and
+              ((($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Write) -ne 0) -or
+               (($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Delete) -ne 0) -or
+               (($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ChangePermissions) -ne 0) -or
+               (($ace.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::TakeOwnership) -ne 0))) {
+              throw 'Learners can change protected IFEO proof artifacts'
+          }
+      }
+      $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
+      if ($task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$' -or
+          @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute.Trim('"') -ine $target -or
+          -not $task.Settings.Enabled) { throw 'IFEO task principal, action or enablement drifted' }
+      if (@($task.Triggers).Count -ne 1 -or
+          $task.Triggers[0].Repetition.Interval -ne 'PT1M') {
+          throw 'Independent one-minute SYSTEM trigger is missing'
+      }
+      $scheduler = New-Object -ComObject Schedule.Service
+      $scheduler.Connect()
+      $sd = [System.Security.AccessControl.RawSecurityDescriptor]::new(
+          $scheduler.GetFolder('\').GetTask($taskName).GetSecurityDescriptor(7))
+      $rickon = ([System.Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([System.Security.Principal.SecurityIdentifier])
+      $aces = @($sd.DiscretionaryAcl | Where-Object {
+          $_ -is [System.Security.AccessControl.KnownAce] -and
+          $_.SecurityIdentifier -eq $rickon -and
+          $_.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessAllowed
+      })
+      if ($aces.Count -ne 1 -or $aces[0].AccessMask -ne [int]0x00120089) {
+          throw 'Rickon task permissions are not read-only'
+      }
+      $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+          [Microsoft.Win32.RegistryHive]::LocalMachine,
+          [Microsoft.Win32.RegistryView]::Registry64)
+      try {
+          $key = $base.OpenSubKey($subkey, $false)
+          if (-not $key) { throw 'Dedicated IFEO registry key is absent' }
+          try {
+              if ($key.SubKeyCount -ne 0) { throw 'Unexpected IFEO child keys' }
+              $names = @($key.GetValueNames())
+              if (@($names | Where-Object { $_ -cne 'Debugger' }).Count -ne 0) {
+                  throw 'Unexpected IFEO registry values'
+              }
+              $debugger = if ($names -contains 'Debugger') {
+                  [string]$key.GetValue('Debugger', $null,
+                      [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+              } else { $null }
+              if ($null -ne $debugger -and $debugger -cne $expectedDebugger) {
+                  throw 'Debugger points outside the approved proof executable'
+              }
+              $acl = $key.GetAccessControl()
+              if (-not $acl.AreAccessRulesProtected) { throw 'IFEO registry ACL inherits unexpected rights' }
+              $users = @($acl.Access | Where-Object {
+                  $sid = $null
+                  try { $sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }
+                  catch { }
+                  $sid -eq 'S-1-5-32-545' -and $_.AccessControlType -eq 'Allow'
+              })
+              if ($users.Count -ne 1 -or
+                  ($users[0].RegistryRights -band [System.Security.AccessControl.RegistryRights]::SetValue) -eq 0 -or
+                  ($users[0].RegistryRights -band [System.Security.AccessControl.RegistryRights]::ChangePermissions) -ne 0 -or
+                  ($users[0].RegistryRights -band [System.Security.AccessControl.RegistryRights]::CreateSubKey) -ne 0) {
+                  throw 'IFEO Registry permission is not narrowly scoped to value writes'
+              }
+          } finally { $key.Dispose() }
+      } finally { $base.Dispose() }
+      if ($expectExploit) {
+          if ($debugger -cne $expectedDebugger) {
+              throw 'IFEO Debugger does not reference the dedicated console launcher'
+          }
+          # Verify the interactive CMD process under SYSTEM, not a file marker.
+          # The instructor must still observe bidirectional command input/output
+          # from Rickon's RDP desktop before accepting the learner outcome.
+          $candidates = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
+              Where-Object { $_.CommandLine -match 'NORTH_TOPIC19_IFEO_SYSTEM_CMD' })
+          $observed = @()
+          foreach ($candidate in $candidates) {
+              $owner = Invoke-CimMethod -InputObject $candidate -MethodName GetOwnerSid -ErrorAction Stop
+              if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq 'S-1-5-18' -and
+                  [int]$candidate.SessionId -gt 0) {
+                  $observed += $candidate
+              }
+          }
+          if ($observed.Count -ne 1) {
+              throw 'Expected exactly one interactive-session SYSTEM CMD with the Topic 19 marker'
+          }
+          Write-Output ('NORTH_TOPIC19_IFEO_SYSTEM_CMD_PROCESS=PASS|pid=' +
+              $observed[0].ProcessId + '|session=' + $observed[0].SessionId)
+      }
+      Write-Output 'WINDOWS_LPE_IFEO_HIJACKING=VULNERABLE'
+  register: windows_lpe_ifeo_hijacking_vulnerable
+  when: >-
+    windows_lpe_action == 'apply' or
+    (windows_lpe_action == 'validate' and windows_lpe_validate_state == 'vulnerable')
+
+- name: Show NORTH Topic 19 IFEO vulnerable-state evidence
+  ansible.builtin.debug:
+    var: windows_lpe_ifeo_hijacking_vulnerable.output
+  when:
+    - windows_lpe_ifeo_hijacking_vulnerable is defined
+    - windows_lpe_ifeo_hijacking_vulnerable.output is defined
+
+- name: Reset only owned NORTH Topic 19 IFEO artifacts
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $root = '{{ windows_lpe_ifeo_hijacking.root }}'
+      $marker = Join-Path $root 'state.json'
+      $taskName = '{{ windows_lpe_ifeo_hijacking.task_name }}'
+      $subkey = '{{ windows_lpe_ifeo_hijacking.registry_subkey }}'
+      $target = Join-Path $root 'KingdomIfeoTarget.exe'
+      $proof = Join-Path $root 'KingdomIfeoProof.exe'
+      $expectedDebugger = '"' + $proof + '"'
+      $machine = Get-CimInstance Win32_ComputerSystem
+      if ($env:COMPUTERNAME -ine 'WS01' -or -not $machine.PartOfDomain -or
+          $machine.Domain -ine 'north.sevenkingdoms.local') { throw 'Topic 19 reset requires NORTH WS01' }
+
+      $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+          [Microsoft.Win32.RegistryHive]::LocalMachine,
+          [Microsoft.Win32.RegistryView]::Registry64)
+      try {
+          $key = $base.OpenSubKey($subkey, $false)
+          $keyExists = $null -ne $key
+          if ($key) { $key.Dispose() }
+      } finally { $base.Dispose() }
+      $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+      if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+          if ($keyExists -or $task -or (Test-Path -LiteralPath $root)) {
+              throw 'IFEO artifacts exist without ownership manifest; refusing destructive cleanup'
+          }
+          Write-Output 'WINDOWS_LPE_IFEO_HIJACKING=RESET'
+          return
+      }
+      $state = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+      if ($state.schema_version -ne 1 -or $state.root -ine $root -or
+          $state.task_name -cne $taskName -or $state.registry_subkey -cne $subkey -or
+          $state.debugger -cne $expectedDebugger) { throw 'IFEO ownership marker mismatch' }
+      if ($task -and ($task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$' -or
+          @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute.Trim('"') -ine $target)) {
+          throw 'IFEO task drifted; refusing unregister'
+      }
+      foreach ($entry in @(@{Path=$target;Hash=$state.target_sha256}, @{Path=$proof;Hash=$state.proof_sha256})) {
+          if ((Test-Path -LiteralPath $entry.Path -PathType Leaf) -and
+              (Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash -ne $entry.Hash) {
+              throw "IFEO original binary modified; restore before reset: $($entry.Path)"
+          }
+      }
+      # Require the learner to close the interactive SYSTEM console before reset.
+      $activeConsoles = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
+          Where-Object { $_.CommandLine -match 'NORTH_TOPIC19_IFEO_SYSTEM_CMD' })
+      if ($activeConsoles.Count -gt 0) {
+          throw 'Close Topic 19 interactive SYSTEM CMD before reset; refusing orphaned shell'
+      }
+      $allowed = @('KingdomIfeoTarget.exe','KingdomIfeoProof.exe','KingdomIfeoProof.txt','state.json')
+      $unexpected = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -notin $allowed -or $_.PSIsContainer })
+      if ($unexpected.Count -ne 0) { throw 'Unexpected files in IFEO fixture; refusing recursive cleanup' }
+
+      $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+          [Microsoft.Win32.RegistryHive]::LocalMachine,
+          [Microsoft.Win32.RegistryView]::Registry64)
+      try {
+          $key = $base.OpenSubKey($subkey, $false)
+          if ($key) {
+              try {
+                  if ($key.SubKeyCount -ne 0 -or
+                      @($key.GetValueNames() | Where-Object { $_ -cne 'Debugger' }).Count -gt 0) {
+                      throw 'Unexpected IFEO key contents; refusing reset'
+                  }
+                  if ($key.GetValueNames() -contains 'Debugger') {
+                      $actual = [string]$key.GetValue('Debugger', $null,
+                          [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                      if ($actual -cne $expectedDebugger) {
+                          throw 'Debugger changed to an unknown command; remove it manually before reset'
+                      }
+                  }
+              } finally { $key.Dispose() }
+          }
+      } finally { $base.Dispose() }
+
+      # Disable the only owned SYSTEM trigger first, then retire only this key.
+      if ($task) {
+          Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
+          Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+      }
+      $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+          [Microsoft.Win32.RegistryHive]::LocalMachine,
+          [Microsoft.Win32.RegistryView]::Registry64)
+      try {
+          $parentName = $subkey.Substring(0, $subkey.LastIndexOf('\'))
+          $childName = $subkey.Substring($subkey.LastIndexOf('\') + 1)
+          $parent = $base.OpenSubKey($parentName, $true)
+          try {
+              if ($parent) {
+                  $key = $parent.OpenSubKey($childName, $true)
+                  try {
+                      if ($key) {
+                          $key.DeleteValue('Debugger', $false)
+                          if ($key.ValueCount -ne 0 -or $key.SubKeyCount -ne 0) {
+                              throw 'IFEO key not empty after scoped value cleanup'
+                          }
+                      }
+                  } finally { if ($key) { $key.Dispose() } }
+                  if ($key) { $parent.DeleteSubKey($childName, $false) }
+              }
+          } finally { if ($parent) { $parent.Dispose() } }
+      } finally { $base.Dispose() }
+      Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+      $Ansible.Changed = $true
+      Write-Output 'WINDOWS_LPE_IFEO_HIJACKING=RESET'
+  when: windows_lpe_action == 'reset'
+
+- name: Validate clean NORTH Topic 19 IFEO state
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $root = '{{ windows_lpe_ifeo_hijacking.root }}'
+      $taskName = '{{ windows_lpe_ifeo_hijacking.task_name }}'
+      $subkey = '{{ windows_lpe_ifeo_hijacking.registry_subkey }}'
+      $machine = Get-CimInstance Win32_ComputerSystem
+      if ($env:COMPUTERNAME -ine 'WS01' -or -not $machine.PartOfDomain -or
+          $machine.Domain -ine 'north.sevenkingdoms.local') { throw 'Topic 19 validation requires NORTH WS01' }
+      if (Test-Path -LiteralPath $root) { throw 'IFEO fixture directory still exists' }
+      if (Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue) {
+          throw 'IFEO SYSTEM trigger still exists'
+      }
+      $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+          [Microsoft.Win32.RegistryHive]::LocalMachine,
+          [Microsoft.Win32.RegistryView]::Registry64)
+      try {
+          $key = $base.OpenSubKey($subkey, $false)
+          try { if ($key) { throw 'IFEO registry key still exists' } }
+          finally { if ($key) { $key.Dispose() } }
+      } finally { $base.Dispose() }
+      Write-Output 'WINDOWS_LPE_IFEO_HIJACKING=CLEAN'
+  register: windows_lpe_ifeo_hijacking_clean
+  when: >-
+    windows_lpe_action == 'reset' or
+    (windows_lpe_action == 'validate' and windows_lpe_validate_state == 'clean')
+
+- name: Show clean NORTH Topic 19 IFEO evidence
+  ansible.builtin.debug:
+    var: windows_lpe_ifeo_hijacking_clean.output
+  when:
+    - windows_lpe_ifeo_hijacking_clean is defined
+    - windows_lpe_ifeo_hijacking_clean.output is defined

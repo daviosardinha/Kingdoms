@@ -41,11 +41,13 @@ windows_lpe_catalog:
   - stored_runas_credentials
   - stored_winlogon_credentials
   - seimpersonate_privilege
+  - ifeo_hijacking
   - writable_program_directory
   - insecure_service_registry
 
-# Topic 19 IFEO hijacking remains planned and is not enabled in the active roles.
-windows_lpe_candidate_techniques: []
+# Topic 19 IFEO candidate is exact-selection only until live WS01 qualification.
+windows_lpe_candidate_techniques:
+  - ifeo_hijacking
 
 windows_lpe_implemented_techniques:
   - unquoted_service_path
@@ -204,6 +206,14 @@ windows_lpe_stored_winlogon_credentials:
   password: 'Kingdom-Autologon-2026!'
   root: 'C:\Kingdom LPE\Winlogon Credentials'
   backup_file: 'C:\Kingdom LPE\Winlogon Credentials\winlogon-backup.json'
+
+# Exact NORTH Topic 19 registry/fixture ownership boundary. Do not reuse
+# shared KingdomShell.exe or the previous SeRestorePrivilege assignment.
+windows_lpe_ifeo_expect_exploit: false
+windows_lpe_ifeo_hijacking:
+  task_name: KingdomIfeoHeartbeat
+  root: 'C:\Kingdom LPE\IFEO Hijacking'
+  registry_subkey: 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomIfeoTarget.exe'
 
 windows_lpe_seimpersonate_privilege:
   target_account: 'NORTH\rickon.stark'

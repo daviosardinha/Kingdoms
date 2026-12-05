@@ -1,0 +1,59 @@
+---
+# Read-only diagnostic of the actual Rickon logon token created by Ansible runas.
+# No registry modification, scheduled-task execution, user-right assignment, or reset.
+- name: Diagnose NORTH Rickon runas token before IFEO learner proof
+  hosts: ws01
+  gather_facts: false
+  vars:
+    ansible_become_password: "{{ lookup('env', 'NORTH_RICKON_PASSWORD') }}"
+  tasks:
+    - name: Confirm exact NORTH WS01 and gather local Administrator membership
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $system = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $system.PartOfDomain -or
+              $system.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'Token diagnostic is restricted to NORTH WS01'
+          }
+          $administratorsSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+          try {
+              $group = Get-LocalGroup -SID $administratorsSid -ErrorAction Stop
+              $members = @(Get-LocalGroupMember -Group $group.Name -ErrorAction Stop)
+              foreach ($member in $members) {
+                  Write-Output ('NORTH_TOPIC19_LOCAL_ADMIN_MEMBER={0}|{1}' -f $member.Name, $member.SID.Value)
+              }
+          }
+          catch {
+              Write-Output ('NORTH_TOPIC19_LOCAL_ADMIN_MEMBERSHIP_UNAVAILABLE={0}' -f $_.Exception.Message)
+          }
+          Write-Output 'NORTH_TOPIC19_TOKEN_AUDIT_TARGET=PASS'
+      register: north_topic19_local_admins
+
+    - name: Inspect Rickon's actual Ansible runas Windows token
+      ansible.windows.win_whoami:
+      become: true
+      become_method: runas
+      become_user: 'NORTH\rickon.stark'
+      become_flags: 'logon_type=interactive logon_flags=with_profile'
+      register: north_topic19_token
+
+    - name: Reject unexpected identity before interpreting token evidence
+      ansible.builtin.assert:
+        that:
+          - north_topic19_token.account.domain_name | lower == 'north'
+          - north_topic19_token.account.account_name | lower == 'rickon.stark'
+          - north_topic19_token.account.sid is defined
+        fail_msg: 'Runas session does not match the NORTH Rickon learner identity'
+
+    - name: Show read-only local group and token integrity evidence
+      ansible.builtin.debug:
+        msg:
+          - "{{ north_topic19_local_admins.output }}"
+          - "NORTH_TOPIC19_TOKEN_ACCOUNT={{ north_topic19_token.account.domain_name }}\\{{ north_topic19_token.account.account_name }}"
+          - "NORTH_TOPIC19_TOKEN_LABEL={{ north_topic19_token.label.sid }}|{{ north_topic19_token.label.account_name }}"
+          - "NORTH_TOPIC19_TOKEN_LOGON={{ north_topic19_token.logon_type }}"
+          - "NORTH_TOPIC19_TOKEN_ADMINISTRATORS={{ north_topic19_token.groups | selectattr('sid', 'equalto', 'S-1-5-32-544') | list | to_json }}"
+          - "NORTH_TOPIC19_TOKEN_ELEVATION_PRIVILEGES={{ north_topic19_token.privileges | dict2items | selectattr('key', 'in', ['SeDebugPrivilege', 'SeTcbPrivilege', 'SeImpersonatePrivilege']) | list | to_json }}"
+          - "NORTH_TOPIC19_TOKEN_DIAGNOSTIC=PASS"

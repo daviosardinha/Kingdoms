@@ -18,7 +18,7 @@ class NorthLogonAutorunSourceTests(unittest.TestCase):
         cls.startup = (TECHNIQUES / "writable_startup_folder.yml").read_text(
             encoding="utf-8"
         )
-        cls.run = (TECHNIQUES / "registry_run_keys.yml").read_text(
+        cls.registry_run_source = (TECHNIQUES / "registry_run_keys.yml").read_text(
             encoding="utf-8"
         )
 
@@ -48,17 +48,17 @@ class NorthLogonAutorunSourceTests(unittest.TestCase):
         self.assertIn(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", self.defaults)
         self.assertIn("value_name: KingdomAdminAgent", self.defaults)
         self.assertIn(r"C:\Windows\System32\cmd.exe /d /c exit 0", self.defaults)
-        self.assertIn("[Microsoft.Win32.RegistryView]::Registry64", self.run)
-        self.assertIn("[System.Security.AccessControl.RegistryRights]::SetValue", self.run)
-        self.assertIn("WINDOWS_LPE_REGISTRY_RUN_KEYS=VULNERABLE", self.run)
+        self.assertIn("[Microsoft.Win32.RegistryView]::Registry64", self.registry_run_source)
+        self.assertIn("[System.Security.AccessControl.RegistryRights]::SetValue", self.registry_run_source)
+        self.assertIn("WINDOWS_LPE_REGISTRY_RUN_KEYS=VULNERABLE", self.registry_run_source)
 
     def test_topic17_has_reversible_original_state_and_no_other_value_override(self):
-        self.assertIn("key_existed = $keyExisted", self.run)
-        self.assertIn("acl_sddl = $aclSddl", self.run)
-        self.assertIn("value_exists = $valueExists", self.run)
-        self.assertIn("$key.DeleteValue($valueName, $false)", self.run)
-        self.assertIn("$key.SetValue($valueName, [string]$state.value", self.run)
-        self.assertIn("registry Run scenario value is missing", self.run)
+        self.assertIn("key_existed = $keyExisted", self.registry_run_source)
+        self.assertIn("acl_sddl = $aclSddl", self.registry_run_source)
+        self.assertIn("value_exists = $valueExists", self.registry_run_source)
+        self.assertIn("$key.DeleteValue($valueName, $false)", self.registry_run_source)
+        self.assertIn("$key.SetValue($valueName, [string]$state.value", self.registry_run_source)
+        self.assertIn("registry Run scenario value is missing", self.registry_run_source)
 
 
 if __name__ == "__main__":

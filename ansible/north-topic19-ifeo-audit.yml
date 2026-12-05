@@ -1,0 +1,77 @@
+---
+# Read-only NORTH Topic 19 preflight. Does not remove legacy tasks or rights.
+- name: Audit NORTH WS01 before installing IFEO candidate
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Confirm exact NORTH WS01 and inspect retired Topic 19 residue
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $machine = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $machine.PartOfDomain -or
+              $machine.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'Refusing Topic 19 audit outside NORTH WS01'
+          }
+          Write-Output 'NORTH_TOPIC19_TARGET=PASS'
+          $residue = @()
+          foreach ($name in @('KingdomRestoreTask','NORTH_T19_BatchTokenProbe','NORTH_T19_BatchDiagnostic')) {
+              if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+                  $residue += "task:$name"
+              }
+          }
+          foreach ($path in @(
+              'C:\Kingdom LPE\User Rights\SeRestorePrivilege',
+              'C:\Users\Public\Documents\KingdomRestoreWrite.exe',
+              'C:\Users\Public\Documents\KingdomRestoreTask.original.exe'
+          )) {
+              if (Test-Path -LiteralPath $path) { $residue += "file:$path" }
+          }
+
+          $sid = ([System.Security.Principal.NTAccount]::new(
+              'NORTH\rickon.stark')).Translate([System.Security.Principal.SecurityIdentifier]).Value
+          $tmp = Join-Path $env:TEMP ('kingdom-t19-audit-' + [guid]::NewGuid().ToString('N') + '.inf')
+          try {
+              $out = & secedit.exe /export /cfg $tmp /areas USER_RIGHTS 2>&1
+              if ($LASTEXITCODE -ne 0) { throw "Cannot export local USER_RIGHTS: $out" }
+              $entry = Get-Content -LiteralPath $tmp | Where-Object {
+                  $_ -match '^\s*SeRestorePrivilege\s*='
+              } | Select-Object -First 1
+              if ($entry) {
+                  $assigned = @(($entry -split '=', 2)[1] -split ',' | ForEach-Object { $_.Trim() })
+                  if ($assigned -contains "*$sid" -or $assigned -contains $sid) {
+                      $residue += "right:SeRestorePrivilege:$sid"
+                  }
+              }
+          }
+          finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+
+          $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+              [Microsoft.Win32.RegistryHive]::LocalMachine,
+              [Microsoft.Win32.RegistryView]::Registry64
+          )
+          try {
+              $subkey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\KingdomIfeoTarget.exe'
+              $key = $base.OpenSubKey($subkey, $false)
+              try { if ($key) { $residue += 'current:IFEO-key-already-exists' } }
+              finally { if ($key) { $key.Dispose() } }
+          }
+          finally { $base.Dispose() }
+          if (Test-Path -LiteralPath 'C:\Kingdom LPE\IFEO Hijacking') {
+              $residue += 'current:IFEO-root-already-exists'
+          }
+          if (Get-ScheduledTask -TaskName 'KingdomIfeoHeartbeat' -ErrorAction SilentlyContinue) {
+              $residue += 'current:IFEO-task-already-exists'
+          }
+
+          if ($residue.Count -gt 0) {
+              $residue | ForEach-Object { Write-Output "NORTH_TOPIC19_RESIDUE=$_" }
+              throw 'NORTH_TOPIC19_PREFLIGHT=FAIL; inspect exact owned residues, no auto-deletion'
+          }
+          Write-Output 'NORTH_TOPIC19_PREFLIGHT=PASS'
+      register: north_topic19_audit
+
+    - name: Show read-only Topic 19 preflight
+      ansible.builtin.debug:
+        var: north_topic19_audit.output
