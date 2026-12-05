@@ -50,7 +50,7 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         self.assertIn("north_topic19_token.label.sid | default('') == 'S-1-16-8192'", self.source)
         self.assertIn("Do not continue with a higher-integrity or unverified learner token", self.source)
         tasks = self.play[0]["tasks"]
-        inspect = next(i for i, t in enumerate(tasks) if "win_whoami" in t)
+        inspect = next(i for i, t in enumerate(tasks) if "ansible.windows.win_whoami" in t)
         validate = next(i for i, t in enumerate(tasks) if "Fail closed unless Rickon" in t.get("name", ""))
         writer = next(i for i, t in enumerate(tasks) if "Test exact IFEO Debugger weakness" in t.get("name", ""))
         self.assertLess(inspect, validate)
