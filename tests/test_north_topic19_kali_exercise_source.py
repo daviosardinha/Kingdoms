@@ -44,6 +44,18 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         self.assertIn("RegistryRights]::SetValue", writer["ansible.windows.win_powershell"]["script"])
         self.assertNotIn("Start-ScheduledTask", self.source)
 
+    def test_native_rickon_token_inspection_precedes_registry_mutation(self):
+        self.assertIn("ansible.windows.win_whoami:", self.source)
+        self.assertIn("NORTH_TOPIC19_TOKEN_INTEGRITY_SID=", self.source)
+        self.assertIn("north_topic19_token.label.sid | default('') == 'S-1-16-8192'", self.source)
+        self.assertIn("Do not continue with a higher-integrity or unverified learner token", self.source)
+        tasks = self.play[0]["tasks"]
+        inspect = next(i for i, t in enumerate(tasks) if "win_whoami" in t)
+        validate = next(i for i, t in enumerate(tasks) if "Fail closed unless Rickon" in t.get("name", ""))
+        writer = next(i for i, t in enumerate(tasks) if "Test exact IFEO Debugger weakness" in t.get("name", ""))
+        self.assertLess(inspect, validate)
+        self.assertLess(validate, writer)
+        self.assertNotIn("$tokenGroups", self.source)
     def test_fixed_target_and_stale_report_rejection(self):
         for phrase in (
             "KingdomIfeoTarget.exe",
