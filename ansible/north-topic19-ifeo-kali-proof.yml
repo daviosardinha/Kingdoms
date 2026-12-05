@@ -100,6 +100,7 @@
               throw 'Proof output is incomplete or does not show SYSTEM'
           }
           Write-Output 'NORTH_TOPIC19_KALI_SYSTEM_OUTPUT=OBSERVED'
+          Write-Output $content
       register: north_topic19_report
       until: north_topic19_report is succeeded
       retries: 30
