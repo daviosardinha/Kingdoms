@@ -1,6 +1,6 @@
 ---
 # NORTH Topic 19 candidate. Scope: one custom IFEO basename and one SYSTEM task.
-# Never alter native Windows IFEO entries, global UAC, or shared KingdomShell.exe.
+# Never alter native Windows IFEO entries, global UAC, or shared launchers.
 - name: Apply NORTH Topic 19 IFEO candidate
   ansible.windows.win_powershell:
     script: |
