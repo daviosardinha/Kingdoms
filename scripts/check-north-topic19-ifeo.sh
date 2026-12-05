@@ -54,26 +54,14 @@ case "$MODE" in
     "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/north-topic19-token-audit.yml"
     ;;
   --exercise)
-    # Starts with an applied candidate and leaves evidence intact on failure.
-    source_gate
-    if test -z "${NORTH_RICKON_PASSWORD:-}"; then
-      if ! test -t 0; then
-        echo "NORTH_RICKON_PASSWORD is required for a non-interactive Kali run" >&2
-        exit 1
-      fi
-      read -r -s -p "Password for NORTH\\rickon.stark: " NORTH_RICKON_PASSWORD
-      printf '\n'
-      export NORTH_RICKON_PASSWORD
-    fi
-    test -n "$NORTH_RICKON_PASSWORD" || { echo "Empty Rickon password" >&2; exit 1; }
-    echo "NORTH_TOPIC19_KALI_EXERCISE=START"
-    bash "$ROOT/scripts/check-north-topic19-ifeo.sh" --validate
-    "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/north-topic19-ifeo-kali-proof.yml" -e '{"north_topic19_learner_test":true}'
-    for STEP in verify-exploit reset clean apply validate; do
-      echo "NORTH_TOPIC19_KALI_GATE=$STEP"
-      bash "$ROOT/scripts/check-north-topic19-ifeo.sh" "--$STEP"
-    done
-    echo "NORTH_TOPIC19_KALI_EXERCISE=PASS"
+    # The historical exercise created an elevated runas token and proved only
+    # fixed SYSTEM whoami output in a file. It is not interactive learner proof.
+    # Fail before any guest changes or automatic reset/reapply.
+    echo "NORTH_TOPIC19_INTERACTIVE_GATE=BLOCKED" >&2
+    echo "Legacy --exercise is not a Medium-integrity interactive SYSTEM session." >&2
+    echo "Use --validate and --verify-exploit only for the existing bounded identity regression." >&2
+    echo "Interactive learner acceptance remains unimplemented; do not promote Topic 19." >&2
+    exit 3
     ;;
   --apply|--validate|--verify-exploit|--reset|--clean)
     source_gate
