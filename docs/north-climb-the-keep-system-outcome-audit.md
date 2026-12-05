@@ -19,7 +19,7 @@ A CONFIGURATION PASS means the expected lab object, permissions, trigger or Wind
 | 16 | Common Startup folder | Logon persistence validated as Rickon. A planted entry launches at a fresh sign-in in the signing-in user's token. This exercise is not SYSTEM LPE. |
 | 17 | HKLM Run entry | Logon persistence validated as Rickon. The attacker controls a machine-wide Run value that executes at new user sign-ins, not as SYSTEM by default. |
 | 18 | AlwaysInstallElevated | Confirmed non-admin Rickon installation of reviewed Type 3090 MSI, successful SYSTEM custom action, independently observed fresh SYSTEM CMD (repeat PID 3992), uninstall and clean staging. Requires both HKLM/HKCU policies enabled. |
-| 19 | IFEO Debugger Hijacking (planned) | Previous SeRestorePrivilege attempt could not be exercised from Rickon's filtered interactive token, and self-registered batch task returned Access denied. Old source retired. IFEO replacement requires an isolated, user-writable IFEO configuration, independently triggered SYSTEM process, preserved prior Registry ACL/value, and full rollback regression. No SYSTEM result claimed. |
+| 19 | IFEO Debugger Hijacking (source candidate) | Retired SeRestorePrivilege and removed its failed source. A dedicated NORTH WS01 IFEO key, read-only SYSTEM heartbeat task, and bounded whoami /all SYSTEM proof are now in a draft candidate PR. No live Rickon-session exploitation, reversible runtime qualification, or Notion release is claimed. |
 | 20 | SeImpersonatePrivilege | The privilege alone cannot impersonate SYSTEM. Need an actual privileged token source and independently verified result. |
 
 ## Important implementation distinctions
@@ -27,7 +27,7 @@ A CONFIGURATION PASS means the expected lab object, permissions, trigger or Wind
 1. The role has 20 source validations. Most check vulnerable configuration, not exploitation or a new token.
 2. Topic 05's validation temporarily changes the owner account's SeBatchLogonRight. Topic 18 may temporarily mount and unmount the target user's Registry hive. Topic 20 may export security policy into temporary files. Therefore the full remote check must require explicit acknowledgement of these guest changes.
 3. Topic 12's existing PR #107 remains a DLL placement and log-proof pilot, not the requested interactive SYSTEM shell implementation.
-4. Topic 19 is planned and not available for learner testing. Other lesson evidence must be verified individually rather than inferred from fixture presence.
+4. Topic 19 is a source candidate, not qualified for learner delivery. Other lesson evidence must be verified individually rather than inferred from fixture presence.
 5. Cred recovery, autostart-on-logon, policy misconfiguration and token privileges are real security topics, but they do not independently guarantee SYSTEM. Either teach their authentic result or supply a real, verified follow-on escalation chain. Do not equate admin sign-in with SYSTEM.
 
 ## New one-command configuration validator
