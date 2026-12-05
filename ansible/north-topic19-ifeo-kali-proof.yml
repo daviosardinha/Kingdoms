@@ -77,3 +77,28 @@
     - name: Show learner-context test result
       ansible.builtin.debug:
         var: north_topic19_learner_result.output
+
+    - name: Observe the independently triggered SYSTEM proof without starting the task
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $report = 'C:\Kingdom LPE\IFEO Hijacking\KingdomIfeoProof.txt'
+          if (-not (Test-Path -LiteralPath $report -PathType Leaf)) {
+              throw 'Independent SYSTEM trigger has not produced proof output'
+          }
+          $content = Get-Content -LiteralPath $report -Raw -ErrorAction Stop
+          if ($content -notmatch 'NORTH_TOPIC19_IFEO_EXECUTION=SYSTEM' -or
+              $content -notmatch 'TOKEN_SID=S-1-5-18' -or
+              $content -notmatch 'WHOAMI_EXIT=0') {
+              throw 'Proof output is incomplete or does not show SYSTEM'
+          }
+          Write-Output 'NORTH_TOPIC19_KALI_SYSTEM_OUTPUT=OBSERVED'
+      register: north_topic19_report
+      until: north_topic19_report is succeeded
+      retries: 30
+      delay: 5
+
+    - name: Show independent SYSTEM proof check
+      ansible.builtin.debug:
+        var: north_topic19_report.output
