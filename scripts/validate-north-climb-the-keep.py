@@ -37,7 +37,7 @@ TECHNIQUES = (
     ("16", "writable_startup_folder", "Common Startup folder"),
     ("17", "registry_run_keys", "HKLM Run value"),
     ("18", "always_install_elevated", "AlwaysInstallElevated"),
-    ("19", "serestore_privilege", "SeRestorePrivilege"),
+    ("19", "ifeo_hijacking", "Image File Execution Options (planned)"),
     ("20", "seimpersonate_privilege", "SeImpersonatePrivilege"),
 )
 EXPECTED = {name for _, name, _ in TECHNIQUES}
@@ -51,6 +51,14 @@ def source_audit():
     catalog = defaults.split("windows_lpe_catalog:", 1)[1].split("\nwindows_lpe_candidate_techniques:", 1)[0]
     results = []
     for number, name, title in TECHNIQUES:
+        if number == "19":
+            results.append({
+                "topic": number, "technique": name, "title": title,
+                "source": "PLANNED", "configuration": "NOT_RUN",
+                "interactive_system": "NOT_RUN",
+                "details": ["IFEO replacement is not implemented or validated"]
+            })
+            continue
         path = ROOT / "ansible/roles/windows_lpe/tasks/techniques" / (name + ".yml")
         failures = []
         if not path.is_file():
@@ -125,7 +133,7 @@ def configuration_audit(records, provider):
             continue
         per_topic = command + ["-e", json.dumps({
             "windows_lpe_techniques": [record["technique"]],
-            "windows_lpe_allow_candidate": record["technique"] == "serestore_privilege",
+            "windows_lpe_allow_candidate": False,
         })]
         proc = invoke(per_topic, env=env)
         output = proc.stdout + "\n" + proc.stderr
@@ -185,8 +193,8 @@ def main(argv=None):
     report = write_report(records, args.mode)
     print("\nReport:", report)
     print("No interactive SYSTEM exploitation was attempted.")
-    source_fail = any(r["source"] != "PASS" for r in records)
-    config_fail = args.mode == "configuration" and any(r["configuration"] != "PASS" for r in records)
+    source_fail = any(r["source"] not in ("PASS", "PLANNED") for r in records)
+    config_fail = args.mode == "configuration" and any(r["source"] == "PASS" and r["configuration"] != "PASS" for r in records)
     return 1 if source_fail or config_fail else 0
 
 
