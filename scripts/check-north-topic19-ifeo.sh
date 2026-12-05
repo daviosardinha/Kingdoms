@@ -7,8 +7,8 @@ BRANCH="feature/north-topic19-ifeo-pilot-20261205"
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 case "$MODE" in
-  --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean|--exercise) ;;
-  *) echo "Usage: $0 --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean|--exercise" >&2; exit 2 ;;
+  --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean|--exercise|--diagnose-token) ;;
+  *) echo "Usage: $0 --check|--audit|--apply|--validate|--verify-exploit|--reset|--clean|--exercise|--diagnose-token" >&2; exit 2 ;;
 esac
 test "$(git branch --show-current)" = "$BRANCH" || { echo "Wrong branch (expected $BRANCH)" >&2; exit 1; }
 git diff --quiet && git diff --cached --quiet || { echo "Dirty tracked checkout; refusing" >&2; exit 1; }
@@ -29,6 +29,7 @@ source_gate() {
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/windows-lpe.yml"
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-audit.yml"
   "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-ifeo-kali-proof.yml"
+  "$PLAYBOOK" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic19-token-audit.yml"
   echo "NORTH_TOPIC19_IFEO_SOURCE_GATE=PASS"
 }
 
@@ -40,6 +41,17 @@ case "$MODE" in
   --audit)
     source_gate
     "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/north-topic19-ifeo-audit.yml"
+    ;;
+  --diagnose-token)
+    source_gate
+    if test -z "${NORTH_RICKON_PASSWORD:-}"; then
+      if ! test -t 0; then echo "NORTH_RICKON_PASSWORD is required" >&2; exit 1; fi
+      read -r -s -p "Password for NORTH\\rickon.stark: " NORTH_RICKON_PASSWORD
+      printf '\n'
+      export NORTH_RICKON_PASSWORD
+    fi
+    test -n "$NORTH_RICKON_PASSWORD" || { echo "Empty Rickon password" >&2; exit 1; }
+    "$PLAYBOOK" "${INV[@]}" "$ROOT/ansible/north-topic19-token-audit.yml"
     ;;
   --exercise)
     # Starts with an applied candidate and leaves evidence intact on failure.
