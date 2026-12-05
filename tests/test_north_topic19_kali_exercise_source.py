@@ -58,9 +58,9 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         self.assertNotIn("$tokenGroups", self.source)
     def test_fixed_target_and_stale_report_rejection(self):
         for phrase in (
-            "KingdomIfeoTarget.exe",
-            "KingdomIfeoProof.exe",
-            "KingdomIfeoProof.txt",
+            "KingdomInventoryAgent.exe",
+            "KingdomSessionHelper.exe",
+            "KingdomSessionProof.txt",
             "refusing stale attempt",
             "NORTH_TOPIC19_RICKON_MEDIUM_INTEGRITY=PASS",
             "NORTH_TOPIC19_RICKON_NONADMIN=PASS",
@@ -127,7 +127,7 @@ class NorthTopic19KaliExerciseSourceTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, release)
-        self.assertIn('KingdomIfeoProof.txt', release)
+        self.assertIn('KingdomSessionProof.txt', release)
         self.assertIn('not created by the current interactive candidate', release)
         self.assertIn('--verify-exploit', release)
 
