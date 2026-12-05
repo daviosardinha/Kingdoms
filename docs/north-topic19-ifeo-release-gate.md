@@ -1,7 +1,8 @@
 # NORTH Topic 19 — IFEO candidate / operator acceptance gate
 
-**Status:** source candidate only. Do not mark the Notion lesson complete, promote to
-Implemented, or merge into main until the live NORTH WS01 gate passes.
+**Status:** interactive SYSTEM CMD and one complete reset/clean/reapply/validate cycle
+**validated on NORTH WS01 on 2026-12-05**. Keep Candidate and draft PR until
+post-cycle non-interference/security baseline and repeatability gates pass.
 
 **Scope:** NORTH WS01, NORTH\rickon.stark, one dedicated IFEO key for
 KingdomIfeoTarget.exe, one registered SYSTEM task named KingdomIfeoHeartbeat,
@@ -52,8 +53,8 @@ executable every minute. Initially the dedicated IFEO Debugger value is
 
 ## Current candidate: isolated local interactive SYSTEM CMD
 
-**Source implemented, Windows runtime NOT YET QUALIFIED.** The previous
-file-based proof from 2026-12-05 established that Rickon's genuine non-admin,
+**Interactive Windows runtime and first reversible lifecycle QUALIFIED on 2026-12-05.** The previous
+file-based proof established that Rickon's genuine non-admin,
 Medium-integrity RDP token can modify the dedicated 64-bit IFEO Debugger
 value and cause a SYSTEM launch. The fixed `whoami /all` file was **not**
 an interactive shell and is now superseded as the intended learner outcome.
@@ -170,16 +171,47 @@ Reset deliberately fails if a matching SYSTEM CMD is still open; it
 does not terminate arbitrary processes or delete unrelated artifacts.
 The final reapply leaves Topic 19 ready for a second learner run.
 
+## Live NORTH WS01 qualification checkpoint — 2026-12-05
+
+The operator screenshot shows a **new CMD window** titled
+`Administrator: NORTH_TOPIC19_IFEO_SYSTEM_CMD` in Rickon's RDP desktop.
+The student typed `whoami && whoami /priv && hostname &&
+echo NORTH_TOPIC19_INTERACTIVE_PASS` into that new window and observed
+`nt authority\\system`, a SYSTEM privilege listing, `ws01`, the echo marker,
+and a returning interactive `C:\\Windows\\system32>` prompt.
+
+Independent Kali verification on the same live window reported
+`NORTH_TOPIC19_IFEO_SYSTEM_CMD_PROCESS=PASS|pid=8556|session=8`
+and `WINDOWS_LPE_IFEO_HIJACKING=VULNERABLE`, with no failed or unreachable
+hosts. After the operator closed the CMD, the isolated Kali sequence
+`--reset && --clean && --apply && --validate` succeeded in full:
+
+- Reset: `WINDOWS_LPE_IFEO_HIJACKING=CLEAN`; `changed=1`,
+  `failed=0`, `unreachable=0`
+- Clean: `WINDOWS_LPE_IFEO_HIJACKING=CLEAN`; `changed=0`,
+  `failed=0`, `unreachable=0`
+- Reapply: `WINDOWS_LPE_IFEO_HIJACKING=VULNERABLE`; `changed=1`,
+  `failed=0`, `unreachable=0`
+- Final validate: `WINDOWS_LPE_IFEO_HIJACKING=VULNERABLE`;
+  `changed=0`, `failed=0`, `unreachable=0`
+
+Each stage also passed 15/15 focused source tests and Ansible syntax checks.
+The final reapplication leaves Topic 19 ready for a second learner run.
+These data confirm the **single-topic lifecycle**, not global non-interference:
+the other techniques were skipped by the exact Topic 19 selection.
+
 ## Acceptance holds
 
-- [x] Historical Rickon Medium-integrity SetValue and independent bounded SYSTEM file proof observed.
-- [ ] New IFEO interactive source passes tests and syntax checks on the final commit.
-- [ ] New source compiles on actual Windows PowerShell 5.1 and Windows 10 WS01.
-- [ ] Visible interactive SYSTEM CMD appears in **Rickon's** RDP desktop.
-- [ ] Independent process owner SID, session ID and distinct typed commands captured.
-- [ ] Close the shell and pass scoped reset, clean validation and reapply.
-- [ ] Repeat from the clean state and prove other 19 topics and security controls are unaffected.
-- [ ] Promote only after full operator evidence; keep PR draft and Notion unchanged before then.
+- [x] Rickon's genuine non-admin Medium-integrity RDP token and exact IFEO SetValue observed.
+- [x] Dedicated IFEO launcher compiled and applied on real NORTH WS01.
+- [x] New local SYSTEM CMD observed in Rickon's RDP desktop.
+- [x] Independent SYSTEM owner SID, PID 8556 and session ID 8 observed.
+- [x] Multiple commands typed directly inside SYSTEM CMD; identity, privileges, hostname, echo and returning prompt captured.
+- [x] Interactive CMD closed; scoped reset, clean validation, reapply and final vulnerable validation passed.
+- [ ] Repeat interactive exploit from the newly re-applied clean-start fixture if required for repeatability.
+- [ ] Validate other 19 implemented scenario fixtures are unchanged after the cycle.
+- [ ] Validate NORTH secure channel, UAC, Defender, Firewall, RDP and WinRM after the cycle.
+- [ ] Only after remaining checks: update the Notion learner lesson, promote from Candidate and review PR for merging.
 
 ## Historical bounded proof (superseded)
 
