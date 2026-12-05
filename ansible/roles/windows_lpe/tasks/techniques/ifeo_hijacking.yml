@@ -82,9 +82,9 @@
 
           # Dedicated local SYSTEM CMD launcher uses the proven NORTH RDP-session logic.
           $source = @'
-      // NORTH-only interactive SYSTEM CMD pilot.
-      // Only WS01, only NORTH\rickon.stark, only three named course services, two scheduled-task executable names, and a single scoped MSI proof argument.
-      // No listener, credential collection, persistence or file proof output.
+      // Dedicated NORTH Topic 19 interactive SYSTEM CMD launcher.
+      // Restricted to WS01, the dedicated IFEO target, and Rickon's active RDP desktop.
+      // No network listener, command relay, credential collection, or file proof output.
       using System;
       using System.IO;
       using System.Management;
@@ -236,7 +236,7 @@
               RunFromTask();
           }
       }
-                '@
+      '@
           Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @('System.ServiceProcess.dll','System.Management.dll') -OutputAssembly $proof -OutputType WindowsApplication -ErrorAction Stop
           if (-not (Test-Path -LiteralPath $proof -PathType Leaf)) { throw 'IFEO proof compilation missing executable' }
           foreach ($path in @($target,$proof)) {
