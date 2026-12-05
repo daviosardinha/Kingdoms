@@ -30,6 +30,11 @@
               $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
               throw 'Operation did not execute under the expected non-admin Rickon token'
           }
+          $tokenGroups = & "$env:windir\System32\whoami.exe" /groups 2>&1
+          if ($LASTEXITCODE -ne 0 -or
+              ([string]::Join([Environment]::NewLine, [string[]]$tokenGroups)) -notmatch 'S-1-16-8192') {
+              throw 'Rickon is not running with a medium-integrity token'
+          }
           $root = 'C:\Kingdom LPE\IFEO Hijacking'
           $target = Join-Path $root 'KingdomIfeoProof.exe'
           $report = Join-Path $root 'KingdomIfeoProof.txt'
@@ -66,6 +71,7 @@
           }
           finally { $base.Dispose() }
           $Ansible.Changed = $true
+          Write-Output 'NORTH_TOPIC19_RICKON_MEDIUM_INTEGRITY=PASS'
           Write-Output 'NORTH_TOPIC19_RICKON_NONADMIN=PASS'
           Write-Output 'NORTH_TOPIC19_RICKON_IFEO_WRITE=PASS'
       become: true
