@@ -96,6 +96,29 @@
               planned_local=$when.ToString('o')
           } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
           Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
+          # Let the learner enumerate the task, but never start or modify it.
+          $scheduler=New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          $registered=$scheduler.GetFolder('\').GetTask($name)
+          $sd=[System.Security.AccessControl.RawSecurityDescriptor]::new(
+              $registered.GetSecurityDescriptor(7))
+          if ($null -eq $sd.DiscretionaryAcl) { throw 'Unexpected task DACL' }
+          $learner=([Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate(
+              [Security.Principal.SecurityIdentifier])
+          foreach ($ace in @($sd.DiscretionaryAcl)) {
+              if ($ace -is [Security.AccessControl.KnownAce] -and
+                  $ace.SecurityIdentifier -eq $learner) {
+                  throw 'Unexpected existing Rickon task rights'
+              }
+          }
+          $readMask=[int]0x00120089
+          $readAce=[Security.AccessControl.CommonAce]::new(
+              [Security.AccessControl.AceFlags]::None,
+              [Security.AccessControl.AceQualifier]::AccessAllowed,
+              $readMask,$learner,$false,$null)
+          $sd.DiscretionaryAcl.InsertAce(0,$readAce)
+          $registered.SetSecurityDescriptor(
+              $sd.GetSddlForm([Security.AccessControl.AccessControlSections]::Access),0)
           $Ansible.Changed=$true
           Write-Output 'NORTH_TOPIC20_INDEPENDENT_TRIGGER=ARMED'
           Write-Output "NORTH_TOPIC20_TRIGGER_LOCAL_TIME=$($when.ToString('o'))"
