@@ -252,8 +252,11 @@
               $task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$') {
             throw 'Not our trigger; refusing deletion'
           }
-          if (-not (Test-Path '{{ t20_proof }}')) { throw 'No interactive process proof; do not disarm blindly' }
-          Unregister-ScheduledTask -TaskName '{{ t20_trigger }}' -Confirm:$false -ErrorAction Stop
+          # Explicit cancel must work even when ACL qualification failed before launch.
+          if ($task.State -ne 'Disabled') {
+            Disable-ScheduledTask -TaskName '{{ t20_trigger }}' -TaskPath '\' -ErrorAction Stop | Out-Null
+          }
+          Unregister-ScheduledTask -TaskName '{{ t20_trigger }}' -TaskPath '\' -Confirm:$false -ErrorAction Stop
           $Ansible.Changed=$true
           Write-Output 'NORTH_TOPIC20_INTERACTIVE_TRIGGER_DISARMED=PASS'
       register: t20_disarm
