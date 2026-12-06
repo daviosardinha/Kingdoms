@@ -193,3 +193,38 @@ The runner also prints NORTH_TOPIC20_INTERACTIVE_SYSTEM_CMD=NOT_YET_PROVEN.
 That distinction is intentional: a successful fixed marker is not a real,
 interactive SYSTEM CMD. A separate Topic20 launcher and real RDP interactive
 proof remain required before promoting Topic20.
+
+## 2026-12-06: Rickon file-write failure and narrowly scoped ACL correction
+
+The actual Rickon Medium-integrity RDP session confirmed BUILTIN\\Users
+membership but `Add-Content` returned Access denied for `Tasks\\maint.cmd`.
+The independent runner then correctly rejected the script's missing third line
+before creating a scheduled task (`independent-arm` FAILED, changed=0).
+
+The original allow ACE granted Read/Execute, WriteData, and AppendData, but
+not the complete Windows `Write` flag set needed by some file writers.
+The pilot now grants `ReadAndExecute, Write` **only to maint.cmd**. This adds
+the missing ordinary file-write attributes, **not** Delete, ChangePermissions,
+TakeOwnership, service CHANGE_CONFIG, service START or STOP, or directory write.
+The service binary, service configuration, recovery settings, and protected
+task configuration stay separate.
+
+Because the candidate is already installed on WS01, the operator should
+repair it **in place** instead of resetting or reinstalling the exercise:
+
+    cd "$HOME/kingdoms-topic20-recovery-pilot"
+    git pull --ff-only origin feature/north-topic20-service-recovery-pilot-20261206
+    bash scripts/run-north-topic20-recovery-pilot.sh --repair-script-acl --execute
+
+The repair refuses unexpected ownership, task state, script content, or ACL
+drift. It requires the original two script lines, modifies only the Users
+ACE on maint.cmd, and immediately validates the new permission. All output
+is stored in a private evidence journal. Expected:
+`NORTH_TOPIC20_SCRIPT_ONLY_WRITE_REPAIR=PASS`.
+
+After this passes, repeat the bounded `Add-Content` line from Rickon's
+**genuine** medium-integrity RDP PowerShell and verify three lines with
+`Get-Content`. Then execute `check-north-topic20-learner-cycle.sh --execute`
+from Kali. Do not retry the independent trigger before Rickon's write
+succeeds. The independent SCM and interactive SYSTEM acceptance gates remain
+unproven until real Windows results are available.
