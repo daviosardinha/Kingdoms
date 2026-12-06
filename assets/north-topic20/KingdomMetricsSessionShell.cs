@@ -54,7 +54,7 @@ internal static class KingdomMetricsSessionShell
         public int ProcessId, ThreadId;
     }
 
-    [DllImport("wtsapi32.dll", SetLastError = true)]
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version,
         out IntPtr sessions, out int count);
     [DllImport("wtsapi32.dll")]
