@@ -185,7 +185,10 @@
           if (-not $got.DiscretionaryAcl -or $got.DiscretionaryAcl.Count -ne 3) {
               throw 'TASK_DACL=FAIL unexpected number of access rules; task stays disabled'
           }
-          $expected=@{'S-1-5-18'=0x001f01ff; 'S-1-5-32-544'=0x001f01ff; $rickon=0x00120089}
+          $expected=New-Object 'System.Collections.Generic.Dictionary[string,int]'
+          $expected.Add('S-1-5-18', [int]0x001f01ff)
+          $expected.Add('S-1-5-32-544', [int]0x001f01ff)
+          $expected.Add($rickon, [int]0x00120089)
           foreach ($ace in $got.DiscretionaryAcl) {
               if ($ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or
                   -not $expected.ContainsKey($ace.SecurityIdentifier.Value) -or
@@ -273,6 +276,25 @@
           $ErrorActionPreference='Stop'
           if (Get-ScheduledTask -TaskName '{{ t20_trigger }}' -ErrorAction SilentlyContinue) {
             throw 'Trigger still armed; do not restore yet'
+          }
+          if (-not (Test-Path -LiteralPath '{{ t20_proof }}')) {
+              # Explicit abort after a failed or cancelled trigger. No shell is claimed.
+              $suspects=@(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
+                Where-Object { $_.CommandLine -match 'NORTH_TOPIC20_SYSTEM' })
+              if ($suspects.Count -ne 0) { throw 'Untracked SYSTEM console possible; refuse blind restore' }
+              $lines=@(Get-Content '{{ t20_script }}')
+              if ($lines.Count -ne 3 -or $lines[0] -cne '@echo off' -or
+                  $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt' -or
+                  $lines[2] -cne '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive') {
+                  throw 'Unexpected script content; refuse abort restoration'
+              }
+              [IO.File]::WriteAllLines('{{ t20_script }}', @(
+                '@echo off',
+                'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+              ), [Text.Encoding]::ASCII)
+              $Ansible.Changed=$true
+              Write-Output 'NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS outcome=ABORTED_NO_SHELL_PROOF'
+              return
           }
           $r=Get-Content '{{ t20_proof }}' -Raw -ErrorAction Stop | ConvertFrom-Json
           $p=Get-CimInstance Win32_Process -Filter "ProcessId=$($r.pid)" -ErrorAction Stop
