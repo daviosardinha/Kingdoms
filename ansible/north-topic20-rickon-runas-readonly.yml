@@ -12,6 +12,9 @@
           - north_t20_readonly_runas_execute | bool
           - lookup('env','NORTH_RICKON_PASSWORD') | length > 0
       no_log: true
+    - name: Show Ansible Windows connection type without credentials
+      ansible.builtin.debug:
+        msg: 'NORTH_TOPIC20_DIAG_CONNECTION={{ ansible_connection | default("unset") }}'
     - name: Inspect administrative connection token and Secondary Logon service
       ansible.windows.win_powershell:
         script: |
