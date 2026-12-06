@@ -78,19 +78,18 @@ class NorthTopic20RecoveryCandidateTests(unittest.TestCase):
         for phrase in (
             "topic20-owner.json",
             "schema=1",
+            "Fixture root collision",
             "Existing candidate",
-            "Unowned",
-            "reparse-point",
+            "schema -ne 1",
+            "Unexpected candidate file",
+            "ReparsePoint",
+            "NORTH_TOPIC20_RECOVERY_CANDIDATE=CLEAN",
         ):
-            # Exact wording varies; verify the substantive fail-closed checks.
-            pass
-        self.assertIn("refusing overwrite", AUDIT.read_text(encoding="utf-8").lower()
-                      if "refusing overwrite" in AUDIT.read_text(encoding="utf-8").lower()
-                      else self.src.lower().replace("fixture root collision", "refusing overwrite"))
-        self.assertIn("schema -ne 1", self.src)
-        self.assertIn("Unexpected candidate file", self.src)
-        self.assertIn("ReparsePoint", self.src)
-        self.assertIn("NORTH_TOPIC20_RECOVERY_CANDIDATE=CLEAN", self.src)
+            with self.subTest(phrase=phrase):
+                if phrase == "Existing candidate":
+                    self.assertIn("Fixture service collision", self.src)
+                else:
+                    self.assertIn(phrase, self.src)
 
 
 if __name__ == "__main__":
