@@ -4,7 +4,15 @@
 # Not an interactive SYSTEM CMD qualification.
 set -Eeuo pipefail
 umask 077
-[[ $# == 1 && "$1" == "--execute" ]] || { echo "Usage: $0 --execute" >&2; exit 2; }
+MODE=execute
+if [[ $# -eq 1 && "$1" == "--execute" ]]; then
+  :
+elif [[ $# -eq 2 && "$1" == "--resume-armed" && "$2" == "--execute" ]]; then
+  MODE=resume
+else
+  echo "Usage: $0 --execute | --resume-armed --execute" >&2
+  exit 2
+fi
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 cd "$ROOT"
 BRANCH=feature/north-topic20-service-recovery-pilot-20261206
@@ -66,7 +74,13 @@ trigger() {
     -e "{\"north_t20_trigger_action\":\"$action\",\"north_t20_trigger_allow_changes\":$opt}"
 }
 run candidate-precheck NORTH_TOPIC20_SCM_RECOVERY_CONFIG=PASS pilot validate
-run independent-arm NORTH_TOPIC20_INDEPENDENT_TRIGGER=ARMED trigger arm
+if [[ "$MODE" == "resume" ]]; then
+  # The earlier run *created* the scheduled task but failed its output-marker check.
+  # Never arm a second trigger. Require exact existing task + ownership + script hash.
+  run existing-arm NORTH_TOPIC20_EXISTING_TRIGGER=OWNED trigger inspect-armed
+else
+  run independent-arm NORTH_TOPIC20_INDEPENDENT_TRIGGER=ARMED trigger arm
+fi
 STEP=independent-observe
 echo '[RUN] independent-observe'
 ok=false
