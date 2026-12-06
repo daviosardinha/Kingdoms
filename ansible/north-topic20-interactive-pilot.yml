@@ -39,6 +39,10 @@
           }
           $Ansible.Changed=$false
           Write-Output 'NORTH_TOPIC20_INTERACTIVE_TARGET=PASS'
+      register: north_topic20_target_check
+    - name: Show exact target-check output
+      ansible.builtin.debug:
+        var: north_topic20_target_check.output
     - name: Verify clean baseline before installing helper
       ansible.windows.win_powershell:
         script: |
@@ -59,7 +63,14 @@
           }
           if ((Get-Service KingdomMetricsSvc).Status -ne 'Stopped') { throw 'Service is not stopped' }
           Write-Output 'NORTH_TOPIC20_INTERACTIVE_PREFLIGHT=PASS'
+      register: north_topic20_preflight_check
       when: north_t20_interactive_action in ['preflight','install']
+    - name: Show exact preflight-check output
+      ansible.builtin.debug:
+        var: north_topic20_preflight_check.output
+      when:
+        - north_topic20_preflight_check is defined
+        - north_topic20_preflight_check.output is defined
     - name: Copy instructor-owned launcher source into protected fixture temporarily
       ansible.windows.win_copy:
         src: '../assets/north-topic20/KingdomMetricsSessionShell.cs'
