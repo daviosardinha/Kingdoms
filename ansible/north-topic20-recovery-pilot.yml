@@ -215,7 +215,15 @@
               throw 'Script-only Write ACL verification failed'
           }
           Write-Output 'NORTH_TOPIC20_SCRIPT_ACL_REPAIR=PASS'
+      register: north_topic20_script_acl_repair
       when: north_topic20_action == 'repair-script-acl'
+
+    - name: Show exact script ACL repair marker
+      ansible.builtin.debug:
+        var: north_topic20_script_acl_repair.output
+      when:
+        - north_topic20_script_acl_repair is defined
+        - north_topic20_script_acl_repair.output is defined
 
     - name: Validate recovery configuration and ACL separation
       ansible.windows.win_powershell:
