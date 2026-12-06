@@ -11,7 +11,7 @@
     - name: Require opt-in for guest changes
       ansible.builtin.assert:
         that:
-          - north_topic20_action in ['status', 'stage', 'validate', 'probe', 'reset', 'clean']
+          - north_topic20_action in ['status', 'stage', 'validate', 'probe', 'reset', 'clean', 'repair-script-acl']
           - north_topic20_action in ['status', 'validate', 'clean'] or (north_topic20_allow_changes | bool)
         fail_msg: 'Topic20 isolated pilot changes require north_topic20_allow_changes=true'
 
@@ -58,7 +58,7 @@
                   [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
               } else { [Security.AccessControl.InheritanceFlags]::None }
               $writeRights=if ($writable) {
-                  [Security.AccessControl.FileSystemRights]'ReadAndExecute, WriteData, AppendData'
+                  [Security.AccessControl.FileSystemRights]'ReadAndExecute, Write'
               } else { [Security.AccessControl.FileSystemRights]::ReadAndExecute }
               foreach ($entry in @(
                   @{Sid='S-1-5-18';Rights=[Security.AccessControl.FileSystemRights]::FullControl},
@@ -121,6 +121,98 @@
           Write-Output 'NORTH_TOPIC20_RECOVERY_STAGE=PASS'
       when: north_topic20_action == 'stage'
 
+    - name: Repair only the owned recovery script Write permission
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $name='KingdomMetricsSvc'
+          $root='C:\ProgramData\KingdomMetrics'
+          $exe=Join-Path $root 'Bin\KingdomMetricsSvc.exe'
+          $script=Join-Path $root 'Tasks\maint.cmd'
+          $owner=Join-Path $root 'topic20-owner.json'
+          $expectedCmd='C:\Windows\System32\cmd.exe /d /c C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $expectedLines=@('@echo off',
+              'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt')
+          $state=Get-Content -LiteralPath $owner -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($state.schema -ne 1 -or $state.service -ne $name -or
+              $state.root -ine $root -or $state.binary -ine $exe -or
+              $state.maintenance_script -ine $script -or
+              $state.recovery_command -cne $expectedCmd) {
+              throw 'Owned candidate paths or recovery command changed; refusing ACL repair'
+          }
+          $svc=Get-CimInstance Win32_Service -Filter "Name='$name'"
+          if (-not $svc -or $svc.StartName -ne 'LocalSystem' -or
+              $svc.PathName.Trim('"') -ine $exe) {
+              throw 'Service configuration changed; refusing ACL repair'
+          }
+          $recovery=(& sc.exe qfailure $name 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $recovery -notmatch 'RUN PROCESS' -or
+              $recovery -notlike "*$expectedCmd*") {
+              throw 'Service recovery settings changed; refusing ACL repair'
+          }
+          if (Get-ScheduledTask -TaskName 'Workstation Metrics Refresh' -ErrorAction SilentlyContinue) {
+              throw 'Independent trigger already armed; refusing ACL repair'
+          }
+          $item=Get-Item -LiteralPath $script -Force -ErrorAction Stop
+          if (-not ($item -is [IO.FileInfo]) -or
+              ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+              ($item.Attributes -band [IO.FileAttributes]::ReadOnly)) {
+              throw 'Unexpected script file or attributes; refusing ACL repair'
+          }
+          $lines=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($lines.Count -ne 2 -or $lines[0] -cne $expectedLines[0] -or
+              $lines[1] -cne $expectedLines[1]) {
+              throw 'Script content differs from original two-line baseline'
+          }
+          $acl=Get-Acl -LiteralPath $script -ErrorAction Stop
+          if (-not $acl.AreAccessRulesProtected) {
+              throw 'Script has inherited ACEs; refusing ACL repair'
+          }
+          $usersSid=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+          $users=@($acl.Access | Where-Object {
+              $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -eq $usersSid
+          })
+          if ($users.Count -ne 1 -or $users[0].AccessControlType -ne 'Allow') {
+              throw 'Unexpected BUILTIN\Users ACE count/type'
+          }
+          $old=[Security.AccessControl.FileSystemRights]'ReadAndExecute, WriteData, AppendData'
+          $desired=[Security.AccessControl.FileSystemRights]'ReadAndExecute, Write'
+          if ($users[0].FileSystemRights -ne $old -and
+              $users[0].FileSystemRights -ne $desired) {
+              throw 'BUILTIN\Users ACE drifted; refusing broader or destructive changes'
+          }
+          foreach ($entry in $acl.Access) {
+              $sid=$entry.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+              if ($sid -notin @('S-1-5-18','S-1-5-32-544','S-1-5-32-545') -or
+                  $entry.AccessControlType -ne 'Allow') {
+                  throw 'Unexpected script ACE found; refusing repair'
+              }
+          }
+          if ($users[0].FileSystemRights -ne $desired) {
+              $rule=[Security.AccessControl.FileSystemAccessRule]::new(
+                  $usersSid,$desired,
+                  [Security.AccessControl.InheritanceFlags]::None,
+                  [Security.AccessControl.PropagationFlags]::None,
+                  [Security.AccessControl.AccessControlType]::Allow)
+              $acl.SetAccessRule($rule)
+              Set-Acl -LiteralPath $script -AclObject $acl -ErrorAction Stop
+              $Ansible.Changed=$true
+          }
+          $updated=Get-Acl -LiteralPath $script -ErrorAction Stop
+          $ace=@($updated.Access | Where-Object {
+              $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -eq $usersSid
+          })
+          if ($ace.Count -ne 1 -or
+              ($ace[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Write) -ne
+              [Security.AccessControl.FileSystemRights]::Write -or
+              ($ace[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Delete) -ne 0 -or
+              ($ace[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::ChangePermissions) -ne 0) {
+              throw 'Script-only Write ACL verification failed'
+          }
+          Write-Output 'NORTH_TOPIC20_SCRIPT_ACL_REPAIR=PASS'
+      when: north_topic20_action == 'repair-script-acl'
+
     - name: Validate recovery configuration and ACL separation
       ansible.windows.win_powershell:
         script: |
@@ -170,7 +262,7 @@
               $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545'
           })
           if ($user.Count -ne 1 -or -not $acl.AreAccessRulesProtected -or
-              ($user[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -eq 0 -or
+              ($user[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Write) -ne [Security.AccessControl.FileSystemRights]::Write -or
               ($user[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Delete) -ne 0 -or
               ($user[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::ChangePermissions) -ne 0) {
               throw 'Maintenance script ACL not narrowly writable'
