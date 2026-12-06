@@ -32,9 +32,29 @@ flock -n 9 || exit 1
 E="$(mktemp -d "$E_ROOT/north-t20-interactive-XXXXXXXX")"
 chmod 700 "$E"
 echo "NORTH_TOPIC20_ACTION=$ACTION GIT=$(git rev-parse HEAD) EVIDENCE=$E"
+# Require action-specific proof; an Ansible recap alone does not establish success.
+case "$ACTION" in
+  status) MARKERS=(NORTH_TOPIC20_INTERACTIVE_TARGET=PASS) ;;
+  preflight) MARKERS=(NORTH_TOPIC20_INTERACTIVE_TARGET=PASS NORTH_TOPIC20_INTERACTIVE_PREFLIGHT=PASS) ;;
+  install) MARKERS=(NORTH_TOPIC20_INTERACTIVE_HELPER_INSTALLED=PASS NORTH_TOPIC20_INTERACTIVE_HELPER_VALID=PASS) ;;
+  validate) MARKERS=(NORTH_TOPIC20_INTERACTIVE_HELPER_VALID=PASS) ;;
+  arm) MARKERS=(NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS NORTH_TOPIC20_INTERACTIVE_TRIGGER_ARMED=PASS) ;;
+  observe) MARKERS=(NORTH_TOPIC20_INTERACTIVE_SYSTEM=PASS) ;;
+  disarm) MARKERS=(NORTH_TOPIC20_INTERACTIVE_TRIGGER_DISARMED=PASS) ;;
+  restore) MARKERS=(NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS) ;;
+  remove) MARKERS=(NORTH_TOPIC20_INTERACTIVE_HELPER_REMOVED=PASS) ;;
+esac
 if "$A" "${INV[@]}" "$ROOT/ansible/north-topic20-interactive-pilot.yml" \
     -e "{\"north_t20_interactive_action\":\"$ACTION\",\"north_t20_interactive_execute\":$OPT}" >"$E/$ACTION.log" 2>&1 &&
     grep -Eq "unreachable=0[[:space:]]+failed=0" "$E/$ACTION.log"; then
+  for marker in "${MARKERS[@]}"; do
+    if ! grep -Fq "$marker" "$E/$ACTION.log"; then
+      echo "[FAIL] Missing action evidence: $marker" >&2
+      tail -n 45 "$E/$ACTION.log" >&2
+      echo 'NORTH_TOPIC20_PILOT_STAGE=FAIL' | tee "$E/summary.txt"
+      exit 1
+    fi
+  done
   tail -n 25 "$E/$ACTION.log"
   echo "NORTH_TOPIC20_PILOT_STAGE=PASS" | tee "$E/summary.txt"
 else
