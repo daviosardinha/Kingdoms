@@ -1,0 +1,80 @@
+---
+# Read-only NORTH Topic 20 interactive pilot readiness; no service start, task creation, or script change.
+- name: NORTH Topic 20 interactive pilot readiness from Kali
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Inspect exact Windows guest, recovery script, task and RDP session
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $system = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              -not $system.PartOfDomain -or
+              $system.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'NORTH_TOPIC20_READONLY_TARGET=FAIL'
+          }
+          Write-Output 'NORTH_TOPIC20_READONLY_TARGET=PASS'
+          $service = Get-CimInstance Win32_Service -Filter "Name='KingdomMetricsSvc'" -ErrorAction Stop
+          if (-not $service -or $service.StartName -ne 'LocalSystem' -or
+              $service.PathName.Trim('"') -ine 'C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSvc.exe' -or
+              $service.State -ne 'Stopped') { throw 'NORTH_TOPIC20_READONLY_SERVICE=FAIL' }
+          Write-Output 'NORTH_TOPIC20_READONLY_SERVICE=PASS'
+          $ownerPath='C:\ProgramData\KingdomMetrics\topic20-owner.json'
+          if (-not (Test-Path -LiteralPath $ownerPath -PathType Leaf)) { throw 'NORTH_TOPIC20_READONLY_OWNER=FAIL' }
+          $owner = Get-Content -LiteralPath $ownerPath -Raw | ConvertFrom-Json
+          $expected = 'C:\Windows\System32\cmd.exe /d /c C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          if ($owner.schema -ne 1 -or $owner.service -cne 'KingdomMetricsSvc' -or
+              $owner.recovery_command -cne $expected) { throw 'NORTH_TOPIC20_READONLY_OWNER=FAIL' }
+          Write-Output 'NORTH_TOPIC20_READONLY_OWNER=PASS'
+          $failure = (& sc.exe qfailure KingdomMetricsSvc 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $failure -notmatch 'RUN PROCESS' -or
+              $failure -notlike "*$expected*") { throw 'NORTH_TOPIC20_READONLY_RECOVERY=FAIL' }
+          Write-Output 'NORTH_TOPIC20_READONLY_RECOVERY=PASS'
+          $script='C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $file=Get-Item -LiteralPath $script -Force -ErrorAction Stop
+          if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+              ($file.Attributes -band [IO.FileAttributes]::ReadOnly)) {
+              throw 'NORTH_TOPIC20_READONLY_SCRIPT=FAIL'
+          }
+          $lines=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($lines.Count -ne 2 -or $lines[0] -cne '@echo off' -or
+              $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt') {
+              throw 'NORTH_TOPIC20_READONLY_SCRIPT=FAIL'
+          }
+          $acl=Get-Acl -LiteralPath $script -ErrorAction Stop
+          $users=@($acl.Access | Where-Object {
+              $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545'
+          })
+          if (-not $acl.AreAccessRulesProtected -or $users.Count -ne 1 -or
+              $users[0].AccessControlType -ne 'Allow' -or
+              ($users[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Write) -ne
+                  [Security.AccessControl.FileSystemRights]::Write) {
+              throw 'NORTH_TOPIC20_READONLY_SCRIPT_ACL=FAIL'
+          }
+          Write-Output 'NORTH_TOPIC20_READONLY_SCRIPT=PASS'
+          Write-Output 'NORTH_TOPIC20_READONLY_SCRIPT_ACL=PASS'
+          foreach ($n in @('Workstation Metrics Refresh','Workstation Metrics Interactive Refresh')) {
+              if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) {
+                  throw "NORTH_TOPIC20_READONLY_TASK_STATE=FAIL $n"
+              }
+          }
+          foreach ($p in @(
+              'C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe',
+              'C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.cs',
+              'C:\ProgramData\KingdomMetrics\interactive-owner.json',
+              'C:\ProgramData\KingdomMetrics\Evidence\interactive-shell.json'
+          )) {
+              if (Test-Path -LiteralPath $p) { throw "NORTH_TOPIC20_READONLY_COLLISION=FAIL $p" }
+          }
+          Write-Output 'NORTH_TOPIC20_READONLY_COLLISION=PASS'
+          $sessions = (& quser.exe 2>&1 | Out-String)
+          Write-Output 'NORTH_TOPIC20_RDP_SESSION_OBSERVATION_BEGIN'
+          Write-Output $sessions.Trim()
+          Write-Output 'NORTH_TOPIC20_RDP_SESSION_OBSERVATION_END'
+          Write-Output 'NORTH_TOPIC20_READONLY_PREFLIGHT=PASS'
+      register: north_topic20_readonly
+    - name: Show read-only evidence to Kali operator
+      ansible.builtin.debug:
+        var: north_topic20_readonly.output
