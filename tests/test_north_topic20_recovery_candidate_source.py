@@ -77,6 +77,8 @@ class NorthTopic20RecoveryCandidateTests(unittest.TestCase):
     def test_existing_guest_can_repair_only_maint_cmd_acl(self):
         self.assertIn("repair-script-acl", self.src)
         self.assertIn("NORTH_TOPIC20_SCRIPT_ACL_REPAIR=PASS", self.src)
+        self.assertIn("register: north_topic20_script_acl_repair", self.src)
+        self.assertIn("var: north_topic20_script_acl_repair.output", self.src)
         self.assertIn("$state.recovery_command -cne $expectedCmd", self.src)
         self.assertIn("Script content differs from original two-line baseline", self.src)
         self.assertIn("Independent trigger already armed", self.src)
