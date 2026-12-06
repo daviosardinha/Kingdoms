@@ -14,14 +14,14 @@ case "$MODE" in
   --check|--audit)
     [[ $# -eq 1 ]] || { echo "Unexpected arguments" >&2; exit 2; }
     ;;
-  --pilot-cycle)
+  --pilot-cycle|--repair-script-acl)
     [[ $# -eq 2 && "$AUTH" == "--execute" ]] || {
-      echo "Pilot changes require --pilot-cycle --execute and a recovery snapshot" >&2
+      echo "Pilot changes require --pilot-cycle --execute or --repair-script-acl --execute and a recovery snapshot" >&2
       exit 2
     }
     ;;
   *)
-    echo "Usage: $0 --check|--audit|--pilot-cycle --execute" >&2
+    echo "Usage: $0 --check|--audit|--pilot-cycle --execute|--repair-script-acl --execute" >&2
     exit 2
     ;;
 esac
@@ -102,6 +102,23 @@ pilot() {
   "$ANSIBLE" "${INV[@]}" "$ROOT/ansible/north-topic20-recovery-pilot.yml" \
     -e "{\"north_topic20_action\":\"$mode\",\"north_topic20_allow_changes\":$opt}"
 }
+if [[ "$MODE" == '--repair-script-acl' ]]; then
+  # Candidate already installed. No resets, new triggers or replans.
+  run repair-acl "$ANSIBLE" "${INV[@]}" "$ROOT/ansible/north-topic20-recovery-pilot.yml" \
+    -e '{"north_topic20_action":"repair-script-acl","north_topic20_allow_changes":true}'
+  grep -Fq 'NORTH_TOPIC20_SCRIPT_ACL_REPAIR=PASS' "$E/repair-acl.log" || {
+    echo "Repair marker missing; refusing success" >&2; exit 1;
+  }
+  run verify-repair "$ANSIBLE" "${INV[@]}" "$ROOT/ansible/north-topic20-recovery-pilot.yml" \
+    -e '{"north_topic20_action":"validate"}'
+  grep -Fq 'NORTH_TOPIC20_RECOVERY_SCRIPT_WRITABLE=PASS' "$E/verify-repair.log" || {
+    echo "Write ACL marker missing" >&2; exit 1;
+  }
+  echo "NORTH_TOPIC20_SCRIPT_ONLY_WRITE_REPAIR=PASS"
+  echo "NORTH_TOPIC20_INTERACTIVE_SYSTEM_CMD=NOT_YET_PROVEN"
+  exit 0
+fi
+
 run readonly-audit "$ANSIBLE" "${INV[@]}" "$ROOT/ansible/north-topic20-recovery-readonly-audit.yml"
 run clean-before pilot clean
 run stage-first pilot stage
