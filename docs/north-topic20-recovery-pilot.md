@@ -258,3 +258,38 @@ reapply and NORTH baseline checks follow. On failure it preserves guest
 state and evidence. Do not append another proof line or manually start the
 service. Neither the previous arm's successful execution nor a real
 interactive SYSTEM CMD should be claimed until runtime evidence is returned.
+
+## 2026-12-06 — Independent execution PASS; final validation continuation pending
+
+The operator resumed the already-armed task from Kali. The actual run returned
+PASS for existing-arm, independent-observe, independent-disarm, bounded-restore,
+candidate-restored, candidate-reset and candidate-clean. The subsequent
+candidate-reapply task changed WS01 and completed with failed=0 and
+unreachable=0. Its read-back output passed service DACL, SCM recovery config
+and recovery-script writability checks. The Bash wrapper nonetheless rejected
+the candidate-reapply stage because the internal
+NORTH_TOPIC20_RECOVERY_STAGE=PASS marker was not published by Ansible.
+The separate skipped clean-result debug also printed VARIABLE IS NOT DEFINED.
+
+Both are display/marker bugs. The pilot playbook now registers/displays the
+stage action marker and guards the skipped debug; source CI passes. The
+independent SCM execution result is supported by the completed observation,
+but the later cross-topic validation gates did not execute in that run.
+
+The candidate was already reapplied. Do not rerun the independent trigger,
+modify maint.cmd, reset the service or replay the earlier full cycle.
+Instead use this explicit continuation, which does not re-arm or reinstall
+the candidate and refuses leftover one-shot trigger or unexpected script
+contents. It runs only the remaining final validations. The existing
+full-lpe validation can temporarily assign and restore SeBatchLogonRight
+to inspect stored RunAs; the flag explicitly acknowledges that behavior.
+
+    cd "$HOME/kingdoms-topic20-recovery-pilot"
+    git pull --ff-only origin feature/north-topic20-service-recovery-pilot-20261206
+    bash scripts/check-north-topic20-final-only.sh --confirm-transient-right
+
+Expected last markers are
+NORTH_TOPIC20_BOUNDED_POSTCYCLE_ACCEPTANCE=PASS and
+NORTH_TOPIC20_FINAL_CHECK=PASS. The script preserves private logs if any
+state or unrelated NORTH validation fails. Interactive SYSTEM CMD and full
+course promotion remain unverified and separate acceptance gates.
