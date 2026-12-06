@@ -19,6 +19,22 @@ class NorthTopic20RecoveryRunnerTests(unittest.TestCase):
         self.assertNotEqual(refusal.returncode,0)
         self.assertIn("--pilot-cycle --execute",refusal.stderr)
 
+    def test_script_acl_repair_is_opt_in_and_does_not_restart_the_lab(self):
+        self.assertIn('--repair-script-acl', self.text)
+        self.assertIn('--repair-script-acl --execute', self.text)
+        self.assertIn('north_topic20_action', self.text)
+        self.assertIn('repair-script-acl', self.text)
+        self.assertIn('NORTH_TOPIC20_SCRIPT_ACL_REPAIR=PASS', self.text)
+        self.assertIn('NORTH_TOPIC20_RECOVERY_SCRIPT_WRITABLE=PASS', self.text)
+        self.assertIn('NORTH_TOPIC20_SCRIPT_ONLY_WRITE_REPAIR=PASS', self.text)
+        self.assertLess(self.text.index('run repair-acl'), self.text.index('run verify-repair'))
+        self.assertLess(self.text.index('run verify-repair'), self.text.index('run readonly-audit'))
+        refuse = subprocess.run(
+            ['bash', str(SCRIPT), '--repair-script-acl'], capture_output=True, text=True
+        )
+        self.assertNotEqual(refuse.returncode, 0)
+        self.assertIn('--repair-script-acl --execute', refuse.stderr)
+
     def test_no_default_profiles_and_no_previous_topic_mutation(self):
         for phrase in ("seimpersonate_privilege","full-lpe","sc.exe failure","Stop-Service"):
             self.assertNotIn(phrase,self.text.split("pilot() {",1)[-1])
