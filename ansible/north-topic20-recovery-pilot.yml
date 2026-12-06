@@ -178,8 +178,12 @@
           }
           $old=[Security.AccessControl.FileSystemRights]'ReadAndExecute, WriteData, AppendData'
           $desired=[Security.AccessControl.FileSystemRights]'ReadAndExecute, Write'
-          if ($users[0].FileSystemRights -ne $old -and
-              $users[0].FileSystemRights -ne $desired) {
+          # Windows normalizes Allow ACEs with SYNCHRONIZE. Ignore only that
+          # bit when comparing the exact old and desired capability masks.
+          $actualMask=([int]$users[0].FileSystemRights) -band
+              (-bnot [int][Security.AccessControl.FileSystemRights]::Synchronize)
+          if ($actualMask -ne [int]$old -and
+              $actualMask -ne [int]$desired) {
               throw 'BUILTIN\Users ACE drifted; refusing broader or destructive changes'
           }
           foreach ($entry in $acl.Access) {
@@ -189,7 +193,7 @@
                   throw 'Unexpected script ACE found; refusing repair'
               }
           }
-          if ($users[0].FileSystemRights -ne $desired) {
+          if ($actualMask -ne [int]$desired) {
               $rule=[Security.AccessControl.FileSystemAccessRule]::new(
                   $usersSid,$desired,
                   [Security.AccessControl.InheritanceFlags]::None,
