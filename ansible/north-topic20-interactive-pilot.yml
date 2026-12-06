@@ -233,8 +233,19 @@
           if ($owner.User -ine 'SYSTEM' -or $owner.Domain -ine 'NT AUTHORITY') {
             throw 'CMD is not running as SYSTEM'
           }
+          $sid=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
+          if ($sid.Sid -cne 'S-1-5-18') { throw 'CMD process has wrong SYSTEM SID' }
           $sessions=(quser 2>&1 | Out-String)
-          if ($sessions -notmatch 'rickon.stark') { throw 'Rickon is no longer logged in' }
+          if ($LASTEXITCODE -ne 0) { throw 'RDP user query failed' }
+          $active=[regex]::Matches($sessions, '(?mi)^\s*>?rickon\.stark\s+rdp-tcp\S*\s+(\d+)\s+Active(?:\s|$)')
+          if ($active.Count -ne 1 -or [int]$active[0].Groups[1].Value -ne [int]$record.session) {
+              throw 'SYSTEM process not in the exact active Rickon RDP session'
+          }
+          $baseline='C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          if ((Get-Content -LiteralPath $baseline -Raw -ErrorAction Stop).Trim() -ine 'nt authority\system') {
+              throw 'SCM recovery baseline did not run as SYSTEM'
+          }
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_SCM_BASELINE_SYSTEM=PASS'
           Write-Output "NORTH_TOPIC20_INTERACTIVE_SYSTEM=PASS pid=$($p.ProcessId) session=$($p.SessionId)"
       register: t20_observe
       when: north_t20_interactive_action == 'observe'
@@ -308,12 +319,17 @@
           if ($lines.Count -ne 3 -or $lines[2] -cne '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive') {
             throw 'Unexpected learner script content'
           }
+          $baseline='C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          if ((Get-Content -LiteralPath $baseline -Raw -ErrorAction Stop).Trim() -ine 'nt authority\system') {
+              throw 'SCM baseline was not SYSTEM; refusing evidence removal'
+          }
           Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
           [IO.File]::WriteAllLines('{{ t20_script }}', @(
             '@echo off',
             'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
           ), [Text.Encoding]::ASCII)
           Remove-Item '{{ t20_proof }}' -Force -ErrorAction Stop
+          Remove-Item -LiteralPath $baseline -Force -ErrorAction Stop
           $Ansible.Changed=$true
           Write-Output 'NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS'
       register: t20_restore
