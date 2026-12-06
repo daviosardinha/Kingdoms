@@ -45,6 +45,14 @@ class InteractiveSourceContracts(unittest.TestCase):
                         PLAYBOOK.index('Enable-ScheduledTask'))
         self.assertLess(PLAYBOOK.index('NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS'),
                         PLAYBOOK.index('Enable-ScheduledTask'))
+    def test_kali_requires_action_specific_evidence(self):
+        self.assertIn('MARKERS=(NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS NORTH_TOPIC20_INTERACTIVE_TRIGGER_ARMED=PASS)', RUNNER)
+        self.assertIn('MARKERS=(NORTH_TOPIC20_INTERACTIVE_SYSTEM=PASS)', RUNNER)
+        self.assertIn('for marker in "${MARKERS[@]}"; do', RUNNER)
+    def test_failed_trigger_can_be_disarmed_and_restored_without_claiming_shell(self):
+        self.assertIn("Disable-ScheduledTask -TaskName '{{ t20_trigger }}'", PLAYBOOK)
+        self.assertIn('outcome=ABORTED_NO_SHELL_PROOF', PLAYBOOK)
+        self.assertIn('Untracked SYSTEM console possible; refuse blind restore', PLAYBOOK)
     def test_no_default_lifecycle_execution(self):
         self.assertIn("BRANCH=", RUNNER)
         self.assertIn("--execute", RUNNER)
