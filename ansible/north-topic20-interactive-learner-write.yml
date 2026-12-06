@@ -1,0 +1,70 @@
+---
+# Exact low-privilege writer: Ansible controller is Kali, OS execution identity is NORTH\rickon.stark.
+# Explicit one-shot opt-in. Never invoked by normal NORTH deployment.
+- name: NORTH Topic 20 Rickon ownership and recovery script write qualification
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_t20_learner_write_execute: false
+  tasks:
+    - name: Require opt-in and Rickon password supplied only through Kali environment
+      ansible.builtin.assert:
+        that:
+          - north_t20_learner_write_execute | bool
+          - lookup('env','NORTH_RICKON_PASSWORD') | length > 0
+        fail_msg: 'Explicit opt-in and NORTH_RICKON_PASSWORD environment variable required'
+      no_log: true
+    - name: Change only recovery script from a real NORTH Rickon token
+      become: true
+      become_method: runas
+      become_user: 'NORTH\rickon.stark'
+      vars:
+        ansible_become_password: "{{ lookup('env','NORTH_RICKON_PASSWORD') }}"
+        ansible_become_flags: 'logon_type=interactive logon_flags=with_profile'
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $name=([Security.Principal.WindowsIdentity]::GetCurrent()).Name
+          if ($name -ine 'NORTH\rickon.stark') { throw 'NORTH_TOPIC20_RICKON_TOKEN=FAIL wrong user' }
+          $groups=(& whoami.exe /groups | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $groups -notmatch 'S-1-16-8192') {
+              throw 'NORTH_TOPIC20_RICKON_TOKEN=FAIL expected medium integrity'
+          }
+          $script='C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $before=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          $first='@echo off'
+          $second='whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          $third='"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive'
+          if ($before.Count -ne 2 -or $before[0] -cne $first -or $before[1] -cne $second) {
+              throw 'NORTH_TOPIC20_RICKON_WRITE=FAIL script baseline drift'
+          }
+          Add-Content -LiteralPath $script -Value $third -ErrorAction Stop
+          $after=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($after.Count -ne 3 -or $after[0] -cne $first -or
+              $after[1] -cne $second -or $after[2] -cne $third) {
+              throw 'NORTH_TOPIC20_RICKON_WRITE=FAIL script readback mismatch'
+          }
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_RICKON_TOKEN=PASS'
+          Write-Output 'NORTH_TOPIC20_RICKON_WRITE=PASS'
+      register: north_t20_learner_write
+      no_log: true
+    - name: Independently read back exact learner-owned script from Kali WinRM
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'NORTH_TOPIC20_RICKON_WRITE=FAIL wrong WS01' }
+          $lines=@(Get-Content -LiteralPath 'C:\ProgramData\KingdomMetrics\Tasks\maint.cmd' -ErrorAction Stop)
+          if ($lines.Count -ne 3 -or $lines[0] -cne '@echo off' -or
+              $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt' -or
+              $lines[2] -cne '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive') {
+              throw 'NORTH_TOPIC20_RICKON_WRITE=FAIL administrator readback'
+          }
+          Write-Output 'NORTH_TOPIC20_RICKON_WRITE=PASS'
+      register: north_t20_learner_provenance
+    - name: Publish independently checked learner write evidence
+      ansible.builtin.debug:
+        var: north_t20_learner_provenance.output
