@@ -1,0 +1,58 @@
+---
+# Read-only feasibility gate for a future NORTH Topic 20 recovery-action pilot.
+# Deliberately does not create, start, stop, crash, or reconfigure any service.
+- name: Inspect isolated NORTH WS01 service recovery pilot prerequisites
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Confirm exact standalone NORTH workstation and read-only state
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $machine = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              -not $machine.PartOfDomain -or
+              $machine.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'NORTH_TOPIC20_AUDIT=BLOCKED_WRONG_TARGET'
+          }
+
+          $newService = 'KingdomMetricsSvc'
+          $newTask = 'Workstation Metrics Refresh'
+          $root = 'C:\ProgramData\KingdomMetrics'
+          $collisions = @()
+          if (Get-Service -Name $newService -ErrorAction SilentlyContinue) {
+              $collisions += "service=$newService"
+          }
+          if (Get-ScheduledTask -TaskName $newTask -ErrorAction SilentlyContinue) {
+              $collisions += "task=$newTask"
+          }
+          if (Test-Path -LiteralPath $root) { $collisions += "path=$root" }
+
+          # Verify Topic 06's known, different weakness still exists.
+          $controlName = 'KingdomControlSvc'
+          $control = Get-CimInstance Win32_Service -Filter "Name='$controlName'"
+          if (-not $control) { throw 'Existing Topic 06 service not found; audit halted' }
+          if ($control.StartName -ne 'LocalSystem') {
+              throw 'Unexpected Topic 06 service identity'
+          }
+          $controlSd = (& sc.exe sdshow $controlName 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read Topic 06 service DACL' }
+          $userAce = [regex]::Match($controlSd, '\(A;;([^;]*);;;BU\)')
+          if (-not $userAce.Success -or $userAce.Groups[1].Value -notmatch 'DC') {
+              throw 'Topic 06 no longer has the expected SERVICE_CHANGE_CONFIG grant'
+          }
+          Write-Output 'NORTH_TOPIC20_TOPIC06_CHANGE_CONFIG=OBSERVED'
+
+          if ($collisions.Count -ne 0) {
+              throw "NORTH_TOPIC20_PREFLIGHT=BLOCKED_COLLISION|$($collisions -join ',')"
+          }
+          # The proposed recovery fixture must not reconfigure a real service.
+          Write-Output "NORTH_TOPIC20_TARGET=PASS|host=$($machine.Name)|domain=$($machine.Domain)"
+          Write-Output 'NORTH_TOPIC20_NEW_FIXTURE_ABSENT=PASS'
+          Write-Output 'NORTH_TOPIC20_PREREQUISITES=PASS'
+      register: north_topic20_recovery_audit
+
+    - name: Display read-only recovery feasibility findings
+      ansible.builtin.debug:
+        var: north_topic20_recovery_audit.output
