@@ -70,6 +70,10 @@
           }
           Write-Output 'NORTH_TOPIC20_READONLY_COLLISION=PASS'
           $sessions = (& quser.exe 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'NORTH_TOPIC20_RDP_SESSION=FAIL quser' }
+          $active = [regex]::Matches($sessions, '(?mi)^\s*>?rickon\.stark\s+rdp-tcp\S*\s+(\d+)\s+Active(?:\s|$)')
+          if ($active.Count -ne 1) { throw 'NORTH_TOPIC20_RDP_SESSION=FAIL no unique active Rickon RDP session' }
+          Write-Output "NORTH_TOPIC20_RDP_SESSION=PASS ID=$($active[0].Groups[1].Value)"
           Write-Output 'NORTH_TOPIC20_RDP_SESSION_OBSERVATION_BEGIN'
           Write-Output $sessions.Trim()
           Write-Output 'NORTH_TOPIC20_RDP_SESSION_OBSERVATION_END'
