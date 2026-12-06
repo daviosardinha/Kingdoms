@@ -1,0 +1,288 @@
+---
+# Separate opt-in NORTH Topic20 interactive qualification.
+# Never called by default NORTH installation or previous bounded marker runner.
+- name: NORTH Topic 20 isolated interactive SYSTEM RDP pilot
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_t20_interactive_action: status
+    north_t20_interactive_execute: false
+    t20_root: 'C:\ProgramData\KingdomMetrics'
+    t20_binary: 'C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe'
+    t20_source: 'C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.cs'
+    t20_owner: 'C:\ProgramData\KingdomMetrics\interactive-owner.json'
+    t20_script: 'C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+    t20_proof: 'C:\ProgramData\KingdomMetrics\Evidence\interactive-shell.json'
+    t20_trigger: 'Workstation Metrics Interactive Refresh'
+  tasks:
+    - name: Require exact explicit operation
+      ansible.builtin.assert:
+        that:
+          - north_t20_interactive_action in ['status','preflight','install','validate','arm','observe','disarm','restore','remove']
+          - north_t20_interactive_action in ['status','preflight','validate','observe'] or (north_t20_interactive_execute | bool)
+    - name: Verify actual isolated NORTH workstation
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Wrong target: refuse interactive pilot' }
+          $s=Get-CimInstance Win32_Service -Filter "Name='KingdomMetricsSvc'"
+          if (-not $s -or $s.StartName -ne 'LocalSystem' -or
+              $s.PathName.Trim('"') -ine 'C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSvc.exe') {
+              throw 'SCM candidate missing or drifted'
+          }
+          $o=Get-Content 'C:\ProgramData\KingdomMetrics\topic20-owner.json' -Raw | ConvertFrom-Json
+          if ($o.schema -ne 1 -or $o.service -cne 'KingdomMetricsSvc' -or
+              $o.recovery_command -cne 'C:\Windows\System32\cmd.exe /d /c C:\ProgramData\KingdomMetrics\Tasks\maint.cmd') {
+              throw 'SCM ownership mismatch'
+          }
+          $Ansible.Changed=$false
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_TARGET=PASS'
+    - name: Verify clean baseline before installing helper
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed=$false
+          if (Test-Path -LiteralPath '{{ t20_owner }}') { throw 'Interactive helper already owned; use validate' }
+          if (Test-Path -LiteralPath '{{ t20_binary }}') { throw 'Unexpected helper exists' }
+          if (Test-Path -LiteralPath '{{ t20_source }}') { throw 'Unexpected temporary source exists' }
+          if (Test-Path -LiteralPath '{{ t20_proof }}') { throw 'Stale interactive process proof' }
+          foreach ($n in @('Workstation Metrics Refresh','{{ t20_trigger }}')) {
+            if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) {
+              throw "Existing scheduled task $n; stop before interactive pilot"
+            }
+          }
+          $lines=@(Get-Content -LiteralPath '{{ t20_script }}')
+          if ($lines.Count -ne 2 -or $lines[0] -cne '@echo off' -or
+              $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt') {
+              throw 'Recovery script is not restored to its original two lines'
+          }
+          if ((Get-Service KingdomMetricsSvc).Status -ne 'Stopped') { throw 'Service is not stopped' }
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_PREFLIGHT=PASS'
+      when: north_t20_interactive_action in ['preflight','install']
+    - name: Copy instructor-owned launcher source into protected fixture temporarily
+      ansible.windows.win_copy:
+        src: '../assets/north-topic20/KingdomMetricsSessionShell.cs'
+        dest: '{{ t20_source }}'
+      when: north_t20_interactive_action == 'install'
+    - name: Compile protected dedicated launcher and record exact ownership
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          if (Test-Path -LiteralPath '{{ t20_binary }}') { throw 'Executable collision' }
+          if (Test-Path -LiteralPath '{{ t20_owner }}') { throw 'Owner collision' }
+          $src=Get-Content -LiteralPath '{{ t20_source }}' -Raw -ErrorAction Stop
+          Add-Type -TypeDefinition $src -Language CSharp -OutputAssembly '{{ t20_binary }}' -OutputType ConsoleApplication -ErrorAction Stop
+          Remove-Item -LiteralPath '{{ t20_source }}' -Force -ErrorAction Stop
+          $acl=Get-Acl -LiteralPath '{{ t20_binary }}'
+          $acl.SetAccessRuleProtection($true,$false)
+          foreach ($old in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($old) | Out-Null }
+          foreach ($v in @(
+            @{sid='S-1-5-18';right='FullControl'},
+            @{sid='S-1-5-32-544';right='FullControl'},
+            @{sid='S-1-5-32-545';right='ReadAndExecute'}
+          )) {
+            $r=[Security.AccessControl.FileSystemAccessRule]::new(
+              [Security.Principal.SecurityIdentifier]::new($v.sid),
+              [Security.AccessControl.FileSystemRights]$v.right,
+              [Security.AccessControl.AccessControlType]::Allow)
+            $acl.AddAccessRule($r) | Out-Null
+          }
+          Set-Acl -LiteralPath '{{ t20_binary }}' -AclObject $acl
+          [pscustomobject]@{
+            schema=1
+            component='NORTH-T20-INTERACTIVE'
+            file='{{ t20_binary }}'
+            sha256=(Get-FileHash -LiteralPath '{{ t20_binary }}' -Algorithm SHA256).Hash
+            task='{{ t20_trigger }}'
+          } | ConvertTo-Json | Set-Content -LiteralPath '{{ t20_owner }}' -Encoding UTF8
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_HELPER_INSTALLED=PASS'
+      register: t20_install
+      when: north_t20_interactive_action == 'install'
+    - name: Display install evidence
+      ansible.builtin.debug:
+        var: t20_install.output
+      when:
+        - t20_install is defined
+        - t20_install.output is defined
+    - name: Validate exact helper provenance and narrow permissions
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed=$false
+          $manifest=Get-Content '{{ t20_owner }}' -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($manifest.schema -ne 1 -or
+              $manifest.component -cne 'NORTH-T20-INTERACTIVE' -or
+              $manifest.file -ine '{{ t20_binary }}' -or
+              $manifest.task -cne '{{ t20_trigger }}') { throw 'Helper ownership mismatch' }
+          if ((Get-FileHash '{{ t20_binary }}' -Algorithm SHA256).Hash -cne $manifest.sha256) {
+              throw 'Helper binary changed'
+          }
+          if (Test-Path '{{ t20_source }}') { throw 'Temporary compiler source was not removed' }
+          $acl=Get-Acl '{{ t20_binary }}'
+          if (-not $acl.AreAccessRulesProtected) { throw 'Helper has inherited ACL' }
+          foreach ($a in $acl.Access) {
+            $sid=$a.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            if ($sid -notin @('S-1-5-18','S-1-5-32-544','S-1-5-32-545') -or
+                $a.AccessControlType -ne 'Allow') { throw 'Unexpected helper ACE' }
+            if ($sid -eq 'S-1-5-32-545' -and
+                ($a.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -ne 0) {
+                throw 'Users can modify protected launcher'
+            }
+          }
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_HELPER_VALID=PASS'
+      register: t20_valid
+      when: north_t20_interactive_action in ['install','validate','arm','observe','disarm','restore','remove']
+    - name: Display validation evidence
+      ansible.builtin.debug:
+        var: t20_valid.output
+      when:
+        - t20_valid is defined
+        - t20_valid.output is defined
+    - name: Arm one dedicated protected independent service-start trigger
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          if (Test-Path '{{ t20_proof }}') { throw 'Existing shell proof' }
+          foreach ($name in @('{{ t20_trigger }}','Workstation Metrics Refresh')) {
+            if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+              throw "Already armed: $name"
+            }
+          }
+          $lines=@(Get-Content -LiteralPath '{{ t20_script }}')
+          if ($lines.Count -ne 3 -or $lines[0] -cne '@echo off' -or
+              $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt' -or
+              $lines[2] -cne '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive') {
+            throw 'Unexpected learner script; refusing trigger'
+          }
+          if ((Get-Service KingdomMetricsSvc).Status -ne 'Stopped') { throw 'Service not stopped' }
+          $when=(Get-Date).AddMinutes(2)
+          $action=New-ScheduledTaskAction -Execute 'C:\Windows\System32\sc.exe' -Argument 'start KingdomMetricsSvc'
+          $trigger=New-ScheduledTaskTrigger -Once -At $when
+          $principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+          $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+          Register-ScheduledTask -TaskName '{{ t20_trigger }}' -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_TRIGGER_ARMED=PASS'
+      register: t20_arm
+      when: north_t20_interactive_action == 'arm'
+    - name: Display arm evidence
+      ansible.builtin.debug:
+        var: t20_arm.output
+      when:
+        - t20_arm is defined
+        - t20_arm.output is defined
+    - name: Verify actual interactive SYSTEM CMD process in Rickon RDP session
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed=$false
+          $task=Get-ScheduledTask -TaskName '{{ t20_trigger }}' -ErrorAction Stop
+          if (@($task.Actions).Count -ne 1 -or
+              $task.Actions[0].Execute -ine 'C:\Windows\System32\sc.exe' -or
+              $task.Actions[0].Arguments -cne 'start KingdomMetricsSvc' -or
+              $task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$') {
+            throw 'Independent trigger configuration drift'
+          }
+          $record=Get-Content '{{ t20_proof }}' -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($record.schema -ne 1 -or $record.user -cne 'NORTH\rickon.stark' -or
+              $record.process -cne 'cmd.exe' -or $record.session -le 0 -or $record.pid -le 0) {
+            throw 'Interactive proof malformed'
+          }
+          $p=Get-CimInstance Win32_Process -Filter "ProcessId=$($record.pid)" -ErrorAction Stop
+          if (-not $p -or $p.Name -ine 'cmd.exe' -or $p.SessionId -ne $record.session -or
+              $p.CommandLine -notmatch 'NORTH_TOPIC20_SYSTEM') { throw 'CMD process or session mismatch' }
+          $owner=Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop
+          if ($owner.User -ine 'SYSTEM' -or $owner.Domain -ine 'NT AUTHORITY') {
+            throw 'CMD is not running as SYSTEM'
+          }
+          $sessions=(quser 2>&1 | Out-String)
+          if ($sessions -notmatch 'rickon.stark') { throw 'Rickon is no longer logged in' }
+          Write-Output "NORTH_TOPIC20_INTERACTIVE_SYSTEM=PASS pid=$($p.ProcessId) session=$($p.SessionId)"
+      register: t20_observe
+      when: north_t20_interactive_action == 'observe'
+    - name: Display SYSTEM process evidence
+      ansible.builtin.debug:
+        var: t20_observe.output
+      when:
+        - t20_observe is defined
+        - t20_observe.output is defined
+    - name: Disarm only the exact owned one-time trigger
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $task=Get-ScheduledTask -TaskName '{{ t20_trigger }}' -ErrorAction Stop
+          if ($task.Actions.Count -ne 1 -or
+              $task.Actions[0].Execute -ine 'C:\Windows\System32\sc.exe' -or
+              $task.Actions[0].Arguments -cne 'start KingdomMetricsSvc' -or
+              $task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$') {
+            throw 'Not our trigger; refusing deletion'
+          }
+          if (-not (Test-Path '{{ t20_proof }}')) { throw 'No interactive process proof; do not disarm blindly' }
+          Unregister-ScheduledTask -TaskName '{{ t20_trigger }}' -Confirm:$false -ErrorAction Stop
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_TRIGGER_DISARMED=PASS'
+      register: t20_disarm
+      when: north_t20_interactive_action == 'disarm'
+    - name: Display disarm evidence
+      ansible.builtin.debug:
+        var: t20_disarm.output
+      when:
+        - t20_disarm is defined
+        - t20_disarm.output is defined
+    - name: Close only the proven pilot console and restore original maint.cmd
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          if (Get-ScheduledTask -TaskName '{{ t20_trigger }}' -ErrorAction SilentlyContinue) {
+            throw 'Trigger still armed; do not restore yet'
+          }
+          $r=Get-Content '{{ t20_proof }}' -Raw -ErrorAction Stop | ConvertFrom-Json
+          $p=Get-CimInstance Win32_Process -Filter "ProcessId=$($r.pid)" -ErrorAction Stop
+          $o=Invoke-CimMethod -InputObject $p -MethodName GetOwner
+          if ($p.Name -ine 'cmd.exe' -or $p.SessionId -ne $r.session -or
+              $p.CommandLine -notmatch 'NORTH_TOPIC20_SYSTEM' -or
+              $o.User -ine 'SYSTEM' -or $o.Domain -ine 'NT AUTHORITY') {
+            throw 'PID reused or token changed; do not kill'
+          }
+          $lines=@(Get-Content '{{ t20_script }}')
+          if ($lines.Count -ne 3 -or $lines[2] -cne '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive') {
+            throw 'Unexpected learner script content'
+          }
+          Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
+          [IO.File]::WriteAllLines('{{ t20_script }}', @(
+            '@echo off',
+            'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          ), [Text.Encoding]::ASCII)
+          Remove-Item '{{ t20_proof }}' -Force -ErrorAction Stop
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS'
+      register: t20_restore
+      when: north_t20_interactive_action == 'restore'
+    - name: Display restore evidence
+      ansible.builtin.debug:
+        var: t20_restore.output
+      when:
+        - t20_restore is defined
+        - t20_restore.output is defined
+    - name: Remove only owned interactive helper after full restoration
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          if ((Get-ScheduledTask -TaskName '{{ t20_trigger }}' -ErrorAction SilentlyContinue) -or
+              (Test-Path '{{ t20_proof }}')) { throw 'Interactive run still active' }
+          $lines=@(Get-Content '{{ t20_script }}')
+          if ($lines.Count -ne 2 -or $lines[0] -cne '@echo off' -or
+              $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt') {
+            throw 'Original script not restored'
+          }
+          Remove-Item -LiteralPath '{{ t20_binary }}' -Force -ErrorAction Stop
+          Remove-Item -LiteralPath '{{ t20_owner }}' -Force -ErrorAction Stop
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_HELPER_REMOVED=PASS'
+      register: t20_remove
+      when: north_t20_interactive_action == 'remove'
+    - name: Display removal evidence
+      ansible.builtin.debug:
+        var: t20_remove.output
+      when:
+        - t20_remove is defined
+        - t20_remove.output is defined
