@@ -170,9 +170,34 @@
           $action=New-ScheduledTaskAction -Execute 'C:\Windows\System32\sc.exe' -Argument 'start KingdomMetricsSvc'
           $trigger=New-ScheduledTaskTrigger -Once -At $when
           $principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-          $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+          # Create the one-shot task DISABLED; never enable it until its DACL is verified.
+          $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -Disable -DisallowDemandStart
           Register-ScheduledTask -TaskName '{{ t20_trigger }}' -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
           $Ansible.Changed=$true
+          $scheduler=New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          $task=$scheduler.GetFolder('\').GetTask('{{ t20_trigger }}')
+          $rickon=([Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([Security.Principal.SecurityIdentifier]).Value
+          # Local SYSTEM/Admins retain management rights. Rickon gets read-only metadata.
+          $locked='D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x00120089;;;'+$rickon+')'
+          $task.SetSecurityDescriptor($locked,0)
+          $got=[Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(4))
+          if (-not $got.DiscretionaryAcl -or $got.DiscretionaryAcl.Count -ne 3) {
+              throw 'TASK_DACL=FAIL unexpected number of access rules; task stays disabled'
+          }
+          $expected=@{'S-1-5-18'=0x001f01ff; 'S-1-5-32-544'=0x001f01ff; $rickon=0x00120089}
+          foreach ($ace in $got.DiscretionaryAcl) {
+              if ($ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or
+                  -not $expected.ContainsKey($ace.SecurityIdentifier.Value) -or
+                  $ace.AccessMask -ne $expected[$ace.SecurityIdentifier.Value]) {
+                  throw 'TASK_DACL=FAIL unexpected SID or capabilities; task stays disabled'
+              }
+          }
+          if ((Get-ScheduledTask -TaskName '{{ t20_trigger }}' -TaskPath '\').State -ne 'Disabled') {
+              throw 'TASK_DACL=FAIL task was not created disabled'
+          }
+          Write-Output 'NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS'
+          Enable-ScheduledTask -TaskName '{{ t20_trigger }}' -TaskPath '\' -ErrorAction Stop | Out-Null
           Write-Output 'NORTH_TOPIC20_INTERACTIVE_TRIGGER_ARMED=PASS'
       register: t20_arm
       when: north_t20_interactive_action == 'arm'
