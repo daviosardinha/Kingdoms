@@ -1,0 +1,97 @@
+---
+# Kali-only read-only runas diagnostics. No script writes, trigger creation, or service starts.
+- name: NORTH Topic20 read-only Rickon runas diagnostics
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_t20_readonly_runas_execute: false
+  tasks:
+    - name: Require explicit diagnostics consent and private password environment
+      ansible.builtin.assert:
+        that:
+          - north_t20_readonly_runas_execute | bool
+          - lookup('env','NORTH_RICKON_PASSWORD') | length > 0
+      no_log: true
+    - name: Inspect administrative connection token and Secondary Logon service
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Wrong target' }
+          Write-Output 'NORTH_TOPIC20_DIAG_TARGET=PASS'
+          $s=Get-CimInstance Win32_Service -Filter "Name='seclogon'" -ErrorAction Stop
+          if (-not $s) { Write-Output 'NORTH_TOPIC20_DIAG_SECLOGON=MISSING' }
+          else { Write-Output "NORTH_TOPIC20_DIAG_SECLOGON=$($s.State)" }
+          $p=(& whoami.exe /priv | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to read connection privileges' }
+          Write-Output ('NORTH_TOPIC20_DIAG_SEDEBUG=' + $(if ($p -match 'SeDebugPrivilege') {'PRESENT'} else {'ABSENT'}))
+          $lines=@(Get-Content 'C:\ProgramData\KingdomMetrics\Tasks\maint.cmd' -ErrorAction Stop)
+          if ($lines.Count -ne 2 -or $lines[0] -cne '@echo off' -or
+              $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt') {
+              throw 'Script is not original two-line baseline; abort diagnostics'
+          }
+          Write-Output 'NORTH_TOPIC20_DIAG_SCRIPT_BASELINE=PASS'
+          if (Get-ScheduledTask -TaskName 'Workstation Metrics Interactive Refresh' -ErrorAction SilentlyContinue) {
+              throw 'Unexpected interactive trigger exists; abort diagnostics'
+          }
+          Write-Output 'NORTH_TOPIC20_DIAG_TRIGGER_ABSENT=PASS'
+      register: north_t20_admin_diagnostics
+    - name: Publish read-only administrative diagnostics
+      ansible.builtin.debug:
+        var: north_t20_admin_diagnostics.output
+    - name: Test Rickon authentication and read-only token
+      block:
+        - name: Obtain Rickon token and read original recovery script without modifying it
+          become: true
+          become_method: runas
+          become_user: 'NORTH\rickon.stark'
+          vars:
+            ansible_become_password: "{{ lookup('env','NORTH_RICKON_PASSWORD') }}"
+            ansible_become_flags: 'logon_type=interactive logon_flags=with_profile'
+          ansible.windows.win_powershell:
+            script: |
+              $ErrorActionPreference='Stop'
+              $Ansible.Changed=$false
+              $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+              if ($identity.Name -ine 'NORTH\rickon.stark') { throw 'WRONG_IDENTITY' }
+              $groups=(& whoami.exe /groups | Out-String)
+              if ($LASTEXITCODE -ne 0) { throw 'TOKEN_QUERY_FAILED' }
+              if ($groups -notmatch 'S-1-16-8192') { throw 'NOT_MEDIUM_INTEGRITY' }
+              $lines=@(Get-Content 'C:\ProgramData\KingdomMetrics\Tasks\maint.cmd' -ErrorAction Stop)
+              if ($lines.Count -ne 2 -or $lines[0] -cne '@echo off' -or
+                  $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt') {
+                  throw 'RICKON_FILE_READ_FAILED_OR_DRIFTED'
+              }
+              Write-Output 'NORTH_TOPIC20_DIAG_RICKON_RUNAS=PASS'
+          register: north_t20_runas_diag_result
+          no_log: true
+        - name: Emit successful Rickon read-only token diagnostic
+          ansible.builtin.debug:
+            msg: 'NORTH_TOPIC20_DIAG_RICKON_RUNAS=PASS MEDIUM=PASS SCRIPT_READ=PASS'
+      rescue:
+        - name: Map Windows runas failure to nonsecret diagnostic category
+          ansible.builtin.set_fact:
+            north_t20_runas_failure_category: >-
+              {%- set e = (ansible_failed_result.msg | default('') | string | lower) -%}
+              {%- if '1326' in e or 'bad username' in e or 'username or password is incorrect' in e or 'logon failure' in e -%}
+              BAD_CREDENTIALS_OR_LOGON
+              {%- elif '1385' in e or 'logon type' in e -%}
+              LOGON_RIGHT_DENIED
+              {%- elif '1314' in e or 'privilege not held' in e or 'sedebug' in e -%}
+              CONNECTION_PRIVILEGE
+              {%- elif 'seclogon' in e or 'secondary logon' in e -%}
+              SECONDARY_LOGON_UNAVAILABLE
+              {%- elif 'wrong_identity' in e -%}
+              WRONG_IDENTITY
+              {%- elif 'not_medium_integrity' in e -%}
+              WRONG_INTEGRITY
+              {%- elif 'rickon_file_read_failed_or_drifted' in e -%}
+              SCRIPT_READ_OR_DRIFT
+              {%- else -%}
+              UNKNOWN_RUNAS_FAILURE
+              {%- endif -%}
+        - name: Stop with sanitized category, no password or raw exception
+          ansible.builtin.fail:
+            msg: 'NORTH_TOPIC20_DIAG_RICKON_RUNAS=FAIL CATEGORY={{ north_t20_runas_failure_category }}'
