@@ -112,5 +112,44 @@ Any collision or mismatch stops the pilot without changing the workstation.
 - [ ] All other 19 scenarios, WS01 controls and NORTH AD health remain intact.
 - [ ] Only then replace Topic 20's source and student Notion lesson.
 
+## Separate opt-in mechanics pilot added after feasibility preflight
+
+The read-only collision audit was confirmed green by the operator on NORTH WS01.
+An isolated (non-catalog) service-recovery mechanics pilot is now implemented in
+`ansible/north-topic20-recovery-pilot.yml`.
+
+It creates only `KingdomMetricsSvc` and its own directory. The dedicated
+service intentionally exits unexpectedly when started, allowing the Service
+Control Manager to invoke a fixed `SC_ACTION_RUN_COMMAND` configuration.
+The only file intentionally writable by BUILTIN\\Users is `Tasks\\maint.cmd`.
+The first read-only behavior proof uses `whoami` output saved in the protected
+`Evidence` directory. This is **SCM identity proof only**, not a learner
+exploit or interactive SYSTEM shell.
+
+The autonomous trigger task is **not provisioned yet**. First qualify
+the SCM failure action, script ACL, identity, rollback, and reapplication on
+real WS01. Do not claim independent periodic execution from the first pilot.
+
+After taking a disposable WS01 recovery snapshot, run the explicitly gated
+one-shot pilot from the checked-out branch:
+
+~~~bash
+cd "$HOME/kingdoms-topic20-recovery-pilot"
+git pull --ff-only origin feature/north-topic20-service-recovery-pilot-20261206
+bash scripts/run-north-topic20-recovery-pilot.sh --pilot-cycle --execute
+~~~
+
+This command stages, validates, performs one administrator-initiated service
+failure, checks actual SYSTEM execution of the fixed recovery script, then
+reset/clean/reapply/validates the isolated candidate. It **leaves the candidate
+installed** if successful and retains private run logs under
+`~/Kingdoms-evidence/north-t20-recovery-*/`. If it fails, do not rerun
+blindly: inspect the failed stage log and maintain current guest state.
+
+This pilot never selects `full-lpe`, changes `SeImpersonatePrivilege`, or
+modifies Topic 06's service. Full learner exploitation, scheduled independent
+trigger, interactive SYSTEM CMD, isolation tests for all other techniques, and
+Notion editing remain separate gates.
+
 **No full-lpe integration, default profile inclusion or release claims until all
 runtime gates are proven.**
