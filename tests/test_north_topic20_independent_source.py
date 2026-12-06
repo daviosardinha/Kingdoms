@@ -68,6 +68,52 @@ class NorthTopic20IndependentSourceTests(unittest.TestCase):
         self.assertIn("NORTH_TOPIC20_RICKON_SCRIPT_MARKER_EXECUTED=PASS", self.src)
         self.assertNotIn("NORTH_TOPIC20_INTERACTIVE_SYSTEM_CMD=PASS", self.src)
 
+    def test_armed_task_output_and_safe_resume_are_explicit(self):
+        names = [task.get("name", "") for task in self.play[0]["tasks"]]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn("Inspect already armed exact task without modifying it", names)
+        self.assertIn("Show armed one-shot task marker", names)
+        self.assertIn("Show disarmed exact task marker", names)
+        self.assertIn("Show restored script baseline marker", names)
+        for marker in (
+            "register: north_topic20_arm_result",
+            "var: north_topic20_arm_result.output",
+            "register: north_topic20_inspect_armed",
+            "var: north_topic20_inspect_armed.output",
+            "NORTH_TOPIC20_EXISTING_TRIGGER=OWNED",
+            "script_sha256",
+            "Learner recovery script drifted after arming",
+            "register: north_topic20_disarm_result",
+            "var: north_topic20_disarm_result.output",
+            "register: north_topic20_restore_result",
+            "var: north_topic20_restore_result.output",
+            "- north_topic20_recovery_evidence.output is defined",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, self.src)
+        for forbidden in (
+            "Start-ScheduledTask", "Remove-Item -Recurse",
+            "Set-ItemProperty",
+        ):
+            self.assertNotIn(forbidden, self.src)
+
+    def test_runner_resumes_existing_arm_without_creating_second_task(self):
+        self.assertIn("--resume-armed --execute", self.runner)
+        self.assertIn('MODE=resume', self.runner)
+        self.assertIn('NORTH_TOPIC20_EXISTING_TRIGGER=OWNED trigger inspect-armed', self.runner)
+        self.assertIn('NORTH_TOPIC20_INDEPENDENT_TRIGGER=ARMED trigger arm', self.runner)
+        self.assertIn('if [[ "$MODE" == "resume" ]]', self.runner)
+        self.assertLess(self.runner.index('NORTH_TOPIC20_EXISTING_TRIGGER=OWNED'),
+                        self.runner.index('NORTH_TOPIC20_INDEPENDENT_TRIGGER=ARMED'))
+        self.assertLess(self.runner.index('NORTH_TOPIC20_INDEPENDENT_TRIGGER=ARMED'),
+                        self.runner.index("STEP=independent-observe"))
+        refusal = subprocess.run(
+            ["bash", str(RUNNER), "--resume-armed"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(refusal.returncode, 0)
+        self.assertIn("--resume-armed --execute", refusal.stderr)
+
     def test_cleanup_refuses_unknown_artifacts_and_restores_exact_script(self):
         for phrase in (
             "Cannot disarm without owned marker",
