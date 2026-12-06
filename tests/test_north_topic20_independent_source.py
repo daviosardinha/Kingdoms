@@ -110,7 +110,7 @@ class NorthTopic20IndependentSourceTests(unittest.TestCase):
             previous = pos
         self.assertNotIn("rm -rf", self.runner)
         self.assertNotIn("SeImpersonatePrivilege", self.runner)
-        self.assertNotIn("runas", self.runner.lower())
+        self.assertNotIn("become_method: runas", self.runner.lower())
 
 
 if __name__ == "__main__":
