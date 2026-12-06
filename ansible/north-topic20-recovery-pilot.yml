@@ -1,0 +1,277 @@
+---
+# ISOLATED SOURCE PILOT: not part of Windows LPE catalog or normal NORTH install.
+# Probe is instructor initiated and does NOT prove student-controlled escalation.
+- name: NORTH Topic 20 service recovery mechanics pilot
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_topic20_action: status
+    north_topic20_allow_changes: false
+  tasks:
+    - name: Require opt-in for guest changes
+      ansible.builtin.assert:
+        that:
+          - north_topic20_action in ['status', 'stage', 'validate', 'probe', 'reset', 'clean']
+          - north_topic20_action in ['status', 'validate', 'clean'] or (north_topic20_allow_changes | bool)
+        fail_msg: 'Topic20 isolated pilot changes require north_topic20_allow_changes=true'
+
+    - name: Verify only NORTH WS01 is targeted
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $m = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              -not $m.PartOfDomain -or $m.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'NORTH_TOPIC20_TARGET=BLOCKED'
+          }
+          Write-Output 'NORTH_TOPIC20_TARGET=PASS'
+
+    - name: Show read-only pilot status
+      ansible.builtin.debug:
+        msg: 'SCM recovery pilot is separate from all installed LPE techniques.'
+      when: north_topic20_action == 'status'
+
+    - name: Stage a dedicated SCM recovery service and one writable script
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $name='KingdomMetricsSvc'
+          $root='C:\ProgramData\KingdomMetrics'
+          $exe=Join-Path $root 'Bin\KingdomMetricsSvc.exe'
+          $script=Join-Path $root 'Tasks\maint.cmd'
+          $owner=Join-Path $root 'topic20-owner.json'
+          $command='C:\Windows\System32\cmd.exe /d /c C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          if (Test-Path -LiteralPath $root) { throw 'Fixture root collision' }
+          if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Fixture service collision' }
+          if (Get-ScheduledTask -TaskName 'Workstation Metrics Refresh' -ErrorAction SilentlyContinue) {
+              throw 'Reserved trigger collision'
+          }
+          foreach ($dir in @($root,(Join-Path $root 'Bin'),(Join-Path $root 'Tasks'),
+                              (Join-Path $root 'Evidence'))) {
+              New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+          }
+          function Protect([string]$path, [bool]$dir, [bool]$writable) {
+              $acl=Get-Acl -LiteralPath $path
+              $acl.SetAccessRuleProtection($true,$false)
+              foreach ($old in @($acl.Access)) { $acl.RemoveAccessRuleSpecific($old) | Out-Null }
+              $inherit=if ($dir) {
+                  [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+              } else { [Security.AccessControl.InheritanceFlags]::None }
+              $writeRights=if ($writable) {
+                  [Security.AccessControl.FileSystemRights]'ReadAndExecute, WriteData, AppendData'
+              } else { [Security.AccessControl.FileSystemRights]::ReadAndExecute }
+              foreach ($entry in @(
+                  @{Sid='S-1-5-18';Rights=[Security.AccessControl.FileSystemRights]::FullControl},
+                  @{Sid='S-1-5-32-544';Rights=[Security.AccessControl.FileSystemRights]::FullControl},
+                  @{Sid='S-1-5-32-545';Rights=$writeRights}
+              )) {
+                  $sid=[Security.Principal.SecurityIdentifier]::new($entry.Sid)
+                  $ace=[Security.AccessControl.FileSystemAccessRule]::new(
+                      $sid,$entry.Rights,$inherit,
+                      [Security.AccessControl.PropagationFlags]::None,
+                      [Security.AccessControl.AccessControlType]::Allow)
+                  $acl.AddAccessRule($ace) | Out-Null
+              }
+              Set-Acl -LiteralPath $path -AclObject $acl
+          }
+          foreach ($dir in @($root,(Join-Path $root 'Bin'),(Join-Path $root 'Tasks'),
+                              (Join-Path $root 'Evidence'))) {
+              Protect $dir $true $false
+          }
+          [pscustomobject]@{
+              schema=1
+              service=$name
+              root=$root
+              binary=$exe
+              maintenance_script=$script
+              recovery_command=$command
+          } | ConvertTo-Json | Set-Content -LiteralPath $owner -Encoding UTF8
+          $source=@'
+          using System;
+          using System.ServiceProcess;
+          using System.Threading;
+          using System.Diagnostics;
+          public sealed class KingdomMetricsService : ServiceBase
+          {
+              public KingdomMetricsService() { ServiceName="KingdomMetricsSvc"; }
+              protected override void OnStart(string[] args)
+              {
+                  ThreadPool.QueueUserWorkItem(delegate(object state)
+                  {
+                      Thread.Sleep(1500);
+                      Process.GetCurrentProcess().Kill();
+                  });
+              }
+              protected override void OnStop() { }
+              public static void Main() { ServiceBase.Run(new KingdomMetricsService()); }
+          }
+          '@
+          Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies 'System.ServiceProcess.dll' -OutputAssembly $exe -OutputType WindowsApplication -ErrorAction Stop
+          Protect $exe $false $false
+          [IO.File]::WriteAllLines($script,@('@echo off',
+              'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'),
+              [Text.Encoding]::ASCII)
+          Protect $script $false $true
+          New-Service -Name $name -BinaryPathName ('"{0}"' -f $exe) -DisplayName 'Workstation Metrics Background Service' -StartupType Manual -ErrorAction Stop | Out-Null
+          $sddl='D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;BU)'
+          $output=& sc.exe sdset $name $sddl 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "sc sdset failed: $output" }
+          $output=& sc.exe failure $name 'reset=' '60' 'actions=' 'run/0/run/0/run/0' 'command=' $command 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "sc failure failed: $output" }
+          Write-Output 'NORTH_TOPIC20_RECOVERY_STAGE=PASS'
+      when: north_topic20_action == 'stage'
+
+    - name: Validate recovery configuration and ACL separation
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $name='KingdomMetricsSvc'
+          $root='C:\ProgramData\KingdomMetrics'
+          $exe=Join-Path $root 'Bin\KingdomMetricsSvc.exe'
+          $script=Join-Path $root 'Tasks\maint.cmd'
+          $command='C:\Windows\System32\cmd.exe /d /c C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $state=Get-Content -LiteralPath (Join-Path $root 'topic20-owner.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($state.schema -ne 1 -or $state.service -ne $name -or
+              $state.root -ine $root -or $state.binary -ine $exe -or
+              $state.maintenance_script -ine $script -or
+              $state.recovery_command -cne $command) {
+              throw 'Candidate ownership mismatch'
+          }
+          $svc=Get-CimInstance Win32_Service -Filter "Name='$name'"
+          if (-not $svc -or $svc.StartName -ne 'LocalSystem' -or
+              $svc.PathName.Trim('"') -ine $exe) { throw 'Unexpected SCM executable or account' }
+          $recovery=(& sc.exe qfailure $name 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $recovery -notmatch 'RUN PROCESS' -or
+              $recovery -notlike "*$command*") {
+              throw "Recovery action differs: $recovery"
+          }
+          $sd=(& sc.exe sdshow $name 2>&1 | Out-String)
+          $ace=[regex]::Match($sd,'\(A;;([^;]*);;;BU\)')
+          if (-not $ace.Success -or $ace.Groups[1].Value -match 'DC|RP|WP|WD|WO') {
+              throw 'Learners have forbidden service configuration/start/stop rights'
+          }
+          foreach ($path in @($root,(Join-Path $root 'Bin'),(Join-Path $root 'Tasks'),
+                              (Join-Path $root 'Evidence'),$exe)) {
+              $acl=Get-Acl -LiteralPath $path -ErrorAction Stop
+              if (-not $acl.AreAccessRulesProtected) { throw "Unprotected ACL: $path" }
+              foreach ($rule in $acl.Access) {
+                  try { $sid=$rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+                  catch { continue }
+                  if ($sid -eq 'S-1-5-32-545' -and
+                      $rule.AccessControlType -eq 'Allow' -and
+                      ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -ne 0) {
+                      throw "Users can write protected path: $path"
+                  }
+              }
+          }
+          $acl=Get-Acl -LiteralPath $script
+          $user=@($acl.Access | Where-Object {
+              $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-545'
+          })
+          if ($user.Count -ne 1 -or -not $acl.AreAccessRulesProtected -or
+              ($user[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -eq 0 -or
+              ($user[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::Delete) -ne 0 -or
+              ($user[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::ChangePermissions) -ne 0) {
+              throw 'Maintenance script ACL not narrowly writable'
+          }
+          Write-Output 'NORTH_TOPIC20_SERVICE_DACL_PROTECTED=PASS'
+          Write-Output 'NORTH_TOPIC20_SCM_RECOVERY_CONFIG=PASS'
+          Write-Output 'NORTH_TOPIC20_RECOVERY_SCRIPT_WRITABLE=PASS'
+      register: north_topic20_stage_evidence
+      when: north_topic20_action in ['stage','validate','probe']
+
+    - name: Show read-back evidence
+      ansible.builtin.debug:
+        var: north_topic20_stage_evidence.output
+      when: north_topic20_stage_evidence is defined
+
+    - name: Instructor-only single SCM recovery identity probe
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $name='KingdomMetricsSvc'
+          $evidence='C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          if (Test-Path -LiteralPath $evidence) { throw 'Stale proof; refusing repeated probe' }
+          if ((Get-Service -Name $name -ErrorAction Stop).Status -ne 'Stopped') {
+              throw 'Candidate service already running'
+          }
+          Start-Service -Name $name -ErrorAction Stop
+          $pass=$false
+          foreach ($i in 1..20) {
+              if (Test-Path -LiteralPath $evidence -PathType Leaf) {
+                  $v=(Get-Content -LiteralPath $evidence -Raw).Trim()
+                  if ($v -ieq 'nt authority\system') { $pass=$true; break }
+              }
+              Start-Sleep -Seconds 1
+          }
+          if (-not $pass) { throw 'SCM recovery did not execute under SYSTEM' }
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_SCM_BASELINE_SYSTEM=PASS'
+      when: north_topic20_action == 'probe'
+
+    - name: Reset only a candidate-owned fixture
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $name='KingdomMetricsSvc'
+          $root='C:\ProgramData\KingdomMetrics'
+          $owner=Join-Path $root 'topic20-owner.json'
+          $state=Get-Content -LiteralPath $owner -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($state.schema -ne 1 -or $state.service -ne $name -or
+              $state.root -ine $root -or
+              $state.binary -ine (Join-Path $root 'Bin\KingdomMetricsSvc.exe') -or
+              $state.maintenance_script -ine (Join-Path $root 'Tasks\maint.cmd')) {
+              throw 'Missing or unexpected ownership marker'
+          }
+          if (Get-ScheduledTask -TaskName 'Workstation Metrics Refresh' -ErrorAction SilentlyContinue) {
+              throw 'Unexpected independent trigger; refusing deletion'
+          }
+          foreach ($path in @($root,(Join-Path $root 'Bin'),(Join-Path $root 'Tasks'),
+                              (Join-Path $root 'Evidence'))) {
+              $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
+              if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                  throw 'Candidate reparse-point path; refusing delete'
+              }
+          }
+          $allowed=@('Bin','Tasks','Evidence','topic20-owner.json',
+                     'KingdomMetricsSvc.exe','maint.cmd','recovery-baseline.txt')
+          foreach ($item in (Get-ChildItem -LiteralPath $root -Recurse -Force)) {
+              if ($item.Name -notin $allowed) { throw "Unexpected candidate file: $($item.FullName)" }
+          }
+          $svc=Get-CimInstance Win32_Service -Filter "Name='$name'"
+          if ($svc -and ($svc.StartName -ne 'LocalSystem' -or
+              $svc.PathName.Trim('"') -ine $state.binary)) {
+              throw 'Service identity drift; refusing deletion'
+          }
+          if ($svc) {
+              $result=& sc.exe delete $name 2>&1
+              if ($LASTEXITCODE -ne 0) { throw "SCM delete failed: $result" }
+          }
+          Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_RECOVERY_CANDIDATE=RESET'
+      when: north_topic20_action == 'reset'
+
+    - name: Check that the isolated pilot is absent
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed=$false
+          if (Get-Service -Name 'KingdomMetricsSvc' -ErrorAction SilentlyContinue) {
+              throw 'Candidate service remains'
+          }
+          if (Test-Path -LiteralPath 'C:\ProgramData\KingdomMetrics') {
+              throw 'Candidate root remains'
+          }
+          if (Get-ScheduledTask -TaskName 'Workstation Metrics Refresh' -ErrorAction SilentlyContinue) {
+              throw 'Candidate trigger exists unexpectedly'
+          }
+          Write-Output 'NORTH_TOPIC20_RECOVERY_CANDIDATE=CLEAN'
+      register: north_topic20_clean
+      when: north_topic20_action in ['reset','clean']
+
+    - name: Show clean result
+      ansible.builtin.debug:
+        var: north_topic20_clean.output
+      when: north_topic20_clean is defined
