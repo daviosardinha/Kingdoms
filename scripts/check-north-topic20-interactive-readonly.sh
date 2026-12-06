@@ -26,7 +26,7 @@ echo "[INFO] Evidence: $E"
 python3 -m unittest -v tests.test_north_topic20_interactive_source >"$E/source-tests.log" 2>&1 || { tail -n 40 "$E/source-tests.log" >&2; exit 1; }
 "$A" "${INV[@]}" --syntax-check "$ROOT/ansible/north-topic20-interactive-readonly.yml" >"$E/syntax.log" 2>&1 || { cat "$E/syntax.log" >&2; exit 1; }
 "$A" "${INV[@]}" "$ROOT/ansible/north-topic20-interactive-readonly.yml" >"$E/preflight.log" 2>&1 || { tail -n 60 "$E/preflight.log" >&2; exit 1; }
-for marker in NORTH_TOPIC20_READONLY_TARGET=PASS NORTH_TOPIC20_READONLY_SERVICE=PASS NORTH_TOPIC20_READONLY_OWNER=PASS NORTH_TOPIC20_READONLY_RECOVERY=PASS NORTH_TOPIC20_READONLY_SCRIPT=PASS NORTH_TOPIC20_READONLY_SCRIPT_ACL=PASS NORTH_TOPIC20_READONLY_COLLISION=PASS NORTH_TOPIC20_READONLY_PREFLIGHT=PASS; do
+for marker in NORTH_TOPIC20_READONLY_TARGET=PASS NORTH_TOPIC20_READONLY_SERVICE=PASS NORTH_TOPIC20_READONLY_OWNER=PASS NORTH_TOPIC20_READONLY_RECOVERY=PASS NORTH_TOPIC20_READONLY_SCRIPT=PASS NORTH_TOPIC20_READONLY_SCRIPT_ACL=PASS NORTH_TOPIC20_READONLY_COLLISION=PASS NORTH_TOPIC20_RDP_SESSION=PASS NORTH_TOPIC20_READONLY_PREFLIGHT=PASS; do
   grep -Fq "$marker" "$E/preflight.log" || { echo "[FAIL] Missing: $marker" >&2; tail -n 50 "$E/preflight.log" >&2; exit 1; }
 done
 grep -Eq "unreachable=0[[:space:]]+failed=0" "$E/preflight.log" || { tail -n 50 "$E/preflight.log" >&2; exit 1; }
