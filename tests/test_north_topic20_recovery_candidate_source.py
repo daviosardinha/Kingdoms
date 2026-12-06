@@ -44,7 +44,7 @@ class NorthTopic20RecoveryCandidateTests(unittest.TestCase):
             "Tasks\\maint.cmd",
             "SCM",
             "'sc.exe failure'",
-            "WriteData, AppendData",
+            "ReadAndExecute, Write",
             "ChangePermissions",
             "NORTH_TOPIC20_SERVICE_DACL_PROTECTED=PASS",
             "NORTH_TOPIC20_RECOVERY_SCRIPT_WRITABLE=PASS",
@@ -73,6 +73,20 @@ class NorthTopic20RecoveryCandidateTests(unittest.TestCase):
         self.assertNotIn("TcpListener", self.src)
         self.assertNotIn("New-ScheduledTask", self.src)
         self.assertNotIn("Register-ScheduledTask", self.src)
+
+    def test_existing_guest_can_repair_only_maint_cmd_acl(self):
+        self.assertIn("repair-script-acl", self.src)
+        self.assertIn("NORTH_TOPIC20_SCRIPT_ACL_REPAIR=PASS", self.src)
+        self.assertIn("$state.recovery_command -cne $expectedCmd", self.src)
+        self.assertIn("Script content differs from original two-line baseline", self.src)
+        self.assertIn("Independent trigger already armed", self.src)
+        self.assertIn("FileSystemRights]::Synchronize", self.src)
+        self.assertIn("SetAccessRule($rule)", self.src)
+        self.assertIn("Script-only Write ACL verification failed", self.src)
+        self.assertIn("$users[0].FileSystemRights", self.src)
+        self.assertIn("[Security.AccessControl.FileSystemRights]::Write", self.src)
+        self.assertNotIn("'ReadAndExecute, Modify'", self.src)
+        self.assertNotIn("'ReadAndExecute, FullControl'", self.src)
 
     def test_partial_failure_is_not_silently_removed(self):
         for phrase in (
