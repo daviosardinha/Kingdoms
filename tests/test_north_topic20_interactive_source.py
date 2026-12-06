@@ -34,6 +34,17 @@ class InteractiveSourceContracts(unittest.TestCase):
                      "NORTH_TOPIC20_INTERACTIVE_TRIGGER_DISARMED=PASS"]:
             self.assertIn(term, PLAYBOOK)
         self.assertNotIn("hosts: all", PLAYBOOK)
+    def test_scheduled_trigger_is_disabled_until_dacl_verified(self):
+        self.assertIn('New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -Disable -DisallowDemandStart', PLAYBOOK)
+        self.assertIn("$task.SetSecurityDescriptor($locked,0)", PLAYBOOK)
+        self.assertIn("$task.GetSecurityDescriptor(4)", PLAYBOOK)
+        self.assertIn('NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS', PLAYBOOK)
+        self.assertLess(PLAYBOOK.index('New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -Disable'),
+                        PLAYBOOK.index('Enable-ScheduledTask'))
+        self.assertLess(PLAYBOOK.index('$task.GetSecurityDescriptor(4)'),
+                        PLAYBOOK.index('Enable-ScheduledTask'))
+        self.assertLess(PLAYBOOK.index('NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS'),
+                        PLAYBOOK.index('Enable-ScheduledTask'))
     def test_no_default_lifecycle_execution(self):
         self.assertIn("BRANCH=", RUNNER)
         self.assertIn("--execute", RUNNER)
