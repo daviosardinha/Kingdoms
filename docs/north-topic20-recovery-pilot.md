@@ -228,3 +228,33 @@ After this passes, repeat the bounded `Add-Content` line from Rickon's
 from Kali. Do not retry the independent trigger before Rickon's write
 succeeds. The independent SCM and interactive SYSTEM acceptance gates remain
 unproven until real Windows results are available.
+
+## 2026-12-06: already-armed trigger and reporting correction
+
+Operator evidence shows the script ACL repair passed and Rickon's actual
+Medium-integrity RDP Add-Content succeeded, leaving exactly three lines.
+The candidate-precheck passed. Independent-arm registered a new one-time
+SYSTEM task (changed=1, failed=0), but the wrapper failed its success-marker
+check because the arm action did not display the marker in Ansible output.
+Skipped observation debug also emitted VARIABLE IS NOT DEFINED! Neither
+condition proves the trigger failed or succeeded. No cleanup occurred.
+
+The corrected source registers/displays arm, observe, disarm and restoration
+output only for executed tasks. A new read-only inspect-armed action checks
+the already-created task, ownership marker, service-start action, original
+three-line script, and hash before attempting any subsequent operation.
+It cannot create a second task.
+
+Do not retry the original --execute from this state. On Kali:
+
+    cd "$HOME/kingdoms-topic20-recovery-pilot"
+    git pull --ff-only origin feature/north-topic20-service-recovery-pilot-20261206
+    bash scripts/check-north-topic20-learner-cycle.sh --resume-armed --execute
+
+The resume mode validates the owned scheduled task, attempts to observe the
+original independent failure/SCM SYSTEM evidence, then disarms and restores
+only after observation passes. The previously defined scoped reset/clean/
+reapply and NORTH baseline checks follow. On failure it preserves guest
+state and evidence. Do not append another proof line or manually start the
+service. Neither the previous arm's successful execution nor a real
+interactive SYSTEM CMD should be claimed until runtime evidence is returned.
