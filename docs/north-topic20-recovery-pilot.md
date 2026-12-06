@@ -1,7 +1,6 @@
 # NORTH Topic 20 pilot: Service Recovery Command Hijacking
 
-**Status: Feasibility audit only. Not deployed. Not implemented. No student
-exploitation has been proven on NORTH WS01.**
+**Status (2026-12-06): Initial SCM recovery mechanics passed on real NORTH WS01. Independent learner-controlled recovery execution and interactive SYSTEM CMD are still unverified.**
 
 The previous Topic 20, `SeImpersonatePrivilege`, is left untouched in the
 current 20-technique catalog and default installation profiles until this
@@ -40,7 +39,7 @@ the only intentionally writable file.
 - Recovery setting: one configured `SC_ACTION_RUN_COMMAND` referencing a
   fixed maintenance script at
   `C:\ProgramData\KingdomMetrics\Tasks\maint.cmd`.
-- File permission: only `maint.cmd` grants BUILTIN\Users Modify. Parent
+- File permission: only `maint.cmd` grants BUILTIN\Users Read/Execute plus WriteData and AppendData. Parent
   directories and protected binaries cannot be modified by the learner.
 - Failure trigger: independently registered and protected, named
   `Workstation Metrics Refresh`. Its action/timing must be tested on the
@@ -82,8 +81,7 @@ bash scripts/check-north-topic20-recovery.sh --audit
 
 `--check` is source-only. `--audit` is a read-only Ansible action on WS01.
 Neither stages files, changes services, creates a scheduled task, or alters
-accounts. Do not run `--apply`: **no provisioning implementation exists yet**.
-A future installer must be opt-in, ownership-checked, fail-closed and independent.
+accounts. The read-only runner offers no --apply action. A separate opt-in SCM mechanics pilot has already passed its first runtime identity and lifecycle tests.
 
 Expected markers on a clean NORTH WS01 are:
 
@@ -153,3 +151,45 @@ Notion editing remain separate gates.
 
 **No full-lpe integration, default profile inclusion or release claims until all
 runtime gates are proven.**
+
+
+## Bounded independent trigger: next runtime gate (not yet executed)
+
+This phase uses one fixed, non-interactive marker, not a SYSTEM console. The
+existing SCM recovery script runs as SYSTEM, but the missing test is whether
+a real Medium-integrity Rickon desktop can influence its contents. A protected,
+one-time SYSTEM maintenance task starts the dedicated service two minutes
+after operator arming; the service terminates itself and SCM executes the
+fixed recovery command. Rickon is allowed to inspect but not run or modify
+that task.
+
+From Rickon's existing non-elevated RDP PowerShell, confirm the token's Medium
+Mandatory Level, then append exactly one bounded line to the existing script.
+Capture the token and the three-line script in the RDP screenshot:
+
+    whoami /groups
+    Add-Content -LiteralPath 'C:\ProgramData\KingdomMetrics\Tasks\maint.cmd' -Value 'echo NORTH_TOPIC20_RICKON_CONTROLLED > C:\ProgramData\KingdomMetrics\Evidence\learner-attestation.txt'
+    Get-Content 'C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+
+The script must contain only the original @echo off, whoami.exe baseline, and
+the appended echo line. Do not edit the recovery configuration or service.
+
+Then execute this once from the clean, origin-synced Kali checkout:
+
+    cd "$HOME/kingdoms-topic20-recovery-pilot"
+    git pull --ff-only origin feature/north-topic20-service-recovery-pilot-20261206
+    bash scripts/check-north-topic20-learner-cycle.sh --execute
+
+The runner verifies the exact bounded script; arms the one-time scheduled
+trigger; checks its independent LastRunTime; checks both the SCM SYSTEM
+identity and the protected marker; then removes only the owned task,
+restores the original script, resets/cleans/reapplies the isolated candidate,
+and validates all 19 existing NORTH configurations, Topic19, WS01 security
+and NORTH AD health. It preserves failure-state evidence instead of blindly
+retrying or deleting unexpected files.
+
+Expected success: NORTH_TOPIC20_BOUNDED_INDEPENDENT_RECOVERY=PASS.
+The runner also prints NORTH_TOPIC20_INTERACTIVE_SYSTEM_CMD=NOT_YET_PROVEN.
+That distinction is intentional: a successful fixed marker is not a real,
+interactive SYSTEM CMD. A separate Topic20 launcher and real RDP interactive
+proof remain required before promoting Topic20.
