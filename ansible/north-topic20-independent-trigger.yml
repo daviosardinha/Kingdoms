@@ -1,0 +1,181 @@
+---
+# Separate NORTH Topic 20 one-shot independent failure trigger.
+# This stage tests the SCM recovery boundary; it does not spawn SYSTEM CMD.
+# Learner must first write one bounded proof line from a genuine RDP token.
+- name: NORTH Topic 20 | independent recovery action qualification
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_t20_trigger_action: status
+    north_t20_trigger_allow_changes: false
+  tasks:
+    - name: Validate exact action and opt-in
+      ansible.builtin.assert:
+        that:
+          - north_t20_trigger_action in ['status', 'arm', 'observe', 'disarm']
+          - north_t20_trigger_action in ['status', 'observe'] or (north_t20_trigger_allow_changes | bool)
+        fail_msg: 'Only exact NORTH Topic 20 arm/disarm actions may modify the guest'
+
+    - name: Verify the exact NORTH WS01 guest and isolated service
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $m = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              -not $m.PartOfDomain -or $m.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'NORTH_TOPIC20_TARGET=BLOCKED'
+          }
+          $s = Get-CimInstance Win32_Service -Filter "Name='KingdomMetricsSvc'"
+          if (-not $s -or $s.StartName -ne 'LocalSystem' -or
+              $s.PathName.Trim('"') -ine 'C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSvc.exe') {
+              throw 'Dedicated service is missing or has drifted'
+          }
+          if (-not (Test-Path -LiteralPath 'C:\ProgramData\KingdomMetrics\topic20-owner.json')) {
+              throw 'Missing original Topic20 ownership marker'
+          }
+          Write-Output 'NORTH_TOPIC20_TRIGGER_TARGET=PASS'
+
+    - name: Show read-only trigger status
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $name='Workstation Metrics Refresh'
+          $t=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+          if ($t) {
+              Write-Output "NORTH_TOPIC20_TRIGGER_STATE=$($t.State)"
+          } else {
+              Write-Output 'NORTH_TOPIC20_TRIGGER_STATE=ABSENT'
+          }
+      when: north_t20_trigger_action == 'status'
+
+    - name: Arm one protected scheduled SYSTEM trigger for a future service failure
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $name='Workstation Metrics Refresh'
+          $root='C:\ProgramData\KingdomMetrics'
+          $marker=Join-Path $root 'Evidence\autonomous-trigger.json'
+          $script=Join-Path $root 'Tasks\maint.cmd'
+          $proof=Join-Path $root 'Evidence\learner-attestation.txt'
+          $baseline=Join-Path $root 'Evidence\recovery-baseline.txt'
+          if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+              throw 'Trigger already exists; refusing overwrite'
+          }
+          if (Test-Path -LiteralPath $marker) { throw 'Existing trigger marker; refusing overwrite' }
+          if (Test-Path -LiteralPath $proof) { throw 'Stale learner proof; refusing arm' }
+          if (Test-Path -LiteralPath $baseline) { throw 'Stale recovery baseline; refusing arm' }
+          if ((Get-Service -Name 'KingdomMetricsSvc').Status -ne 'Stopped') {
+              throw 'Dedicated service must be stopped before one-shot arm'
+          }
+
+          $expected = '@echo off' + [Environment]::NewLine +
+              'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          $extension = 'echo NORTH_TOPIC20_RICKON_CONTROLLED > C:\ProgramData\KingdomMetrics\Evidence\learner-attestation.txt'
+          $lines = @(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($lines.Count -ne 3 -or $lines[0] -cne '@echo off' -or
+              $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt' -or
+              $lines[2] -cne $extension) {
+              throw 'Script is not the exact bounded learner proof (three expected lines)'
+          }
+          $when=(Get-Date).AddMinutes(2)
+          $action=New-ScheduledTaskAction -Execute 'C:\Windows\System32\sc.exe' -Argument 'start KingdomMetricsSvc'
+          $trigger=New-ScheduledTaskTrigger -Once -At $when
+          $principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+          $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+          # Marker precedes registration, allowing ownership-checked recovery.
+          [pscustomobject]@{
+              schema=1
+              name=$name
+              target='KingdomMetricsSvc'
+              executable='C:\Windows\System32\sc.exe'
+              arguments='start KingdomMetricsSvc'
+              script_sha256=(Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash
+              planned_local=$when.ToString('o')
+          } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+          Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_INDEPENDENT_TRIGGER=ARMED'
+          Write-Output "NORTH_TOPIC20_TRIGGER_LOCAL_TIME=$($when.ToString('o'))"
+      when: north_t20_trigger_action == 'arm'
+
+    - name: Observe the genuine SCM execution of the bounded learner proof
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $root='C:\ProgramData\KingdomMetrics'
+          $marker=Join-Path $root 'Evidence\autonomous-trigger.json'
+          $report=Join-Path $root 'Evidence\learner-attestation.txt'
+          $baseline=Join-Path $root 'Evidence\recovery-baseline.txt'
+          if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+              throw 'Trigger marker missing'
+          }
+          $state=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+          if ($state.schema -ne 1 -or $state.name -ne 'Workstation Metrics Refresh' -or
+              $state.target -ne 'KingdomMetricsSvc') {
+              throw 'Trigger ownership marker drifted'
+          }
+          $task=Get-ScheduledTask -TaskName $state.name -ErrorAction Stop
+          if ($task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$' -or
+              @($task.Actions).Count -ne 1 -or
+              $task.Actions[0].Execute -ine $state.executable -or
+              $task.Actions[0].Arguments -cne $state.arguments) {
+              throw 'Unexpected independent task principal or action'
+          }
+          $info=Get-ScheduledTaskInfo -TaskName $state.name -ErrorAction Stop
+          if ($info.LastRunTime -lt ([datetime]$state.planned_local).AddMinutes(-1)) {
+              throw 'Independent one-shot task has not executed'
+          }
+          if (-not (Test-Path -LiteralPath $baseline -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $report -PathType Leaf)) {
+              throw 'SCM recovery has not produced fresh output'
+          }
+          if ((Get-Content -LiteralPath $baseline -Raw).Trim() -ine 'nt authority\system' -or
+              (Get-Content -LiteralPath $report -Raw).Trim() -cne 'NORTH_TOPIC20_RICKON_CONTROLLED') {
+              throw 'Bounded recovery evidence mismatch'
+          }
+          $Ansible.Changed=$false
+          Write-Output 'NORTH_TOPIC20_INDEPENDENT_SCM_SYSTEM=PASS'
+          Write-Output 'NORTH_TOPIC20_RICKON_SCRIPT_MARKER_EXECUTED=PASS'
+      register: north_topic20_recovery_evidence
+      when: north_t20_trigger_action == 'observe'
+
+    - name: Display independent recovery proof
+      ansible.builtin.debug:
+        var: north_topic20_recovery_evidence.output
+      when: north_topic20_recovery_evidence is defined
+
+    - name: Disarm only the exact owned one-shot task
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $name='Workstation Metrics Refresh'
+          $marker='C:\ProgramData\KingdomMetrics\Evidence\autonomous-trigger.json'
+          if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+              throw 'Cannot disarm without owned marker'
+          }
+          $state=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+          if ($state.schema -ne 1 -or $state.name -ne $name -or
+              $state.executable -ine 'C:\Windows\System32\sc.exe' -or
+              $state.arguments -cne 'start KingdomMetricsSvc') {
+              throw 'Unexpected task ownership data'
+          }
+          $task=Get-ScheduledTask -TaskName $name -ErrorAction Stop
+          if ($task.Principal.UserId -notmatch '^(SYSTEM|NT AUTHORITY\\SYSTEM|S-1-5-18)$' -or
+              @($task.Actions).Count -ne 1 -or
+              $task.Actions[0].Execute -ine $state.executable -or
+              $task.Actions[0].Arguments -cne $state.arguments) {
+              throw 'Unexpected task definition; refusing removal'
+          }
+          if ($task.State -eq 'Running') {
+              throw 'Task still running; refusing unregister'
+          }
+          Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false -ErrorAction Stop
+          Remove-Item -LiteralPath $marker -Force -ErrorAction Stop
+          $Ansible.Changed=$true
+          Write-Output 'NORTH_TOPIC20_INDEPENDENT_TRIGGER=DISARMED'
+      when: north_t20_trigger_action == 'disarm'
