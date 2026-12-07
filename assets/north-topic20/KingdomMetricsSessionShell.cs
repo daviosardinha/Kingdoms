@@ -8,6 +8,8 @@ using System.Text;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
+using System.Threading;
 
 internal static class KingdomMetricsSessionShell
 {
@@ -144,6 +146,41 @@ internal static class KingdomMetricsSessionShell
             throw Win32("AdjustTokenPrivileges:" + name);
     }
 
+    // The marker is protected from student writes. When the exact previous
+    // process has exited, the next independent SYSTEM recovery may retire its
+    // stale marker. An active or ambiguous PID still blocks another launch.
+    private static void RetireExitedShellProof()
+    {
+        if (!File.Exists(Proof)) return;
+        string data = File.ReadAllText(Proof, Encoding.ASCII);
+        Match match = Regex.Match(data,
+            @"^\{""schema"":1,""pid"":([1-9][0-9]*),""session"":([1-9][0-9]*),""user"":""NORTH\\\\rickon\.stark"",""process"":""cmd\.exe""\}$",
+            RegexOptions.CultureInvariant);
+        int pid, session;
+        if (!match.Success ||
+            !Int32.TryParse(match.Groups[1].Value, out pid) ||
+            !Int32.TryParse(match.Groups[2].Value, out session) ||
+            pid <= 0 || session <= 0)
+            throw new InvalidOperationException("Protected shell proof malformed; refusing automatic reset");
+        bool oldProcessExited = false;
+        try
+        {
+            using (Process old = Process.GetProcessById(pid))
+            {
+                oldProcessExited = old.HasExited;
+                // Do not assume that a reused PID is the original shell.
+                // Any active process with this PID is an ambiguous state.
+            }
+        }
+        catch (ArgumentException)
+        {
+            oldProcessExited = true;
+        }
+        if (!oldProcessExited)
+            throw new InvalidOperationException("Previous proof PID still active; refusing duplicate shell");
+        File.Delete(Proof);
+    }
+
     private static int Main(string[] args)
     {
         if (args.Length != 1 || args[0] != "--north-topic20-interactive")
@@ -156,15 +193,19 @@ internal static class KingdomMetricsSessionShell
             Console.Error.WriteLine("Refusing non-SYSTEM caller");
             return 3;
         }
-        if (File.Exists(Proof))
-        {
-            Console.Error.WriteLine("Previous pilot proof exists; refusing duplicate launch");
-            return 4;
-        }
+        // Serialize simultaneous recovery calls before inspecting their
+        // protected one-shell marker or creating a new SYSTEM process.
+        Mutex gate = new Mutex(false, @"Global\NORTH_T20_SYSTEM_SHELL");
+        bool gateAcquired = false;
         IntPtr source = IntPtr.Zero, target = IntPtr.Zero;
         ProcessInfo result = new ProcessInfo();
         try
         {
+            try { gateAcquired = gate.WaitOne(0, false); }
+            catch (AbandonedMutexException) { gateAcquired = true; }
+            if (!gateAcquired)
+                throw new InvalidOperationException("Another recovery launcher is active");
+            if (File.Exists(Proof)) RetireExitedShellProof();
             int session = ExactActiveSession();
             if (!OpenProcessToken(Process.GetCurrentProcess().Handle,
                     TokenAllAccess, out source))
@@ -204,6 +245,8 @@ internal static class KingdomMetricsSessionShell
         }
         finally
         {
+            if (gateAcquired) gate.ReleaseMutex();
+            gate.Dispose();
             if (result.Thread != IntPtr.Zero) CloseHandle(result.Thread);
             if (result.Process != IntPtr.Zero) CloseHandle(result.Process);
             if (target != IntPtr.Zero) CloseHandle(target);
