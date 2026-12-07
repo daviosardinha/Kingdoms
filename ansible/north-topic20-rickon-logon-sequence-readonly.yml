@@ -1,0 +1,77 @@
+---
+# Read-only review of successful/explicit-credential logon records for Rickon, from Kali via WinRM.
+# No password usage and no guest mutations. Absence of events is inconclusive.
+- name: NORTH Topic 20 Rickon logon sequence diagnostics
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Review recent successful and failed logon events for Rickon
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Wrong target' }
+          $start=(Get-Date).AddHours(-2)
+          $records=New-Object 'System.Collections.Generic.List[object]'
+          $codes=@{
+            '0XC000006A'='BAD_PASSWORD';
+            '0XC0000064'='UNKNOWN_USERNAME';
+            '0XC000015B'='LOGON_TYPE_NOT_GRANTED';
+            '0XC0000234'='ACCOUNT_LOCKED';
+            '0XC000006D'='BAD_CREDENTIALS_OR_LOGON'
+          }
+          foreach ($id in @(4624,4648,4625)) {
+              $events=@()
+              try {
+                  $events=@(Get-WinEvent -FilterHashtable @{
+                      LogName='Security'; Id=$id; StartTime=$start
+                  } -MaxEvents 1500 -ErrorAction Stop)
+              } catch {
+                  if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') { continue }
+                  Write-Output "NORTH_TOPIC20_LOGON_SEQUENCE_EVENT_$id=UNAVAILABLE"
+                  continue
+              }
+              foreach ($event in $events) {
+                  [xml]$xml=$event.ToXml()
+                  $data=@{}
+                  foreach ($node in $xml.Event.EventData.Data) {
+                      $data[[string]$node.Name]=[string]$node.'#text'
+                  }
+                  if ($data.TargetUserName -ine 'rickon.stark') { continue }
+                  if ($data.TargetDomainName -notin @('NORTH','north.sevenkingdoms.local')) { continue }
+                  $status=[string]$data.Status
+                  $sub=[string]$data.SubStatus
+                  $reason='NOT_APPLICABLE'
+                  if ($id -eq 4625) {
+                      $code=$sub.ToUpperInvariant()
+                      if ($code -eq '0X0' -or -not $codes.ContainsKey($code)) { $code=$status.ToUpperInvariant() }
+                      $reason=if ($codes.ContainsKey($code)) { $codes[$code] } else { 'UNCLASSIFIED_FAILURE' }
+                  }
+                  $records.Add([pscustomobject]@{
+                      time=$event.TimeCreated;
+                      id=$id;
+                      logonType=([string]$data.LogonType);
+                      status=$status;
+                      substatus=$sub;
+                      meaning=$reason
+                  })
+              }
+          }
+          $recent=@($records | Sort-Object -Property time -Descending | Select-Object -First 12)
+          if ($recent.Count -eq 0) {
+              Write-Output 'NORTH_TOPIC20_LOGON_SEQUENCE=NOT_FOUND'
+              Write-Output 'NORTH_TOPIC20_LOGON_SEQUENCE_INTERPRETATION=INCONCLUSIVE'
+              return
+          }
+          foreach ($entry in $recent) {
+              Write-Output ('NORTH_TOPIC20_LOGON_SEQUENCE_EVENT time={0} id={1} logon_type={2} status={3} substatus={4} meaning={5}' -f
+                  $entry.time.ToString('yyyy-MM-ddTHH:mm:ssK'),
+                  $entry.id,$entry.logonType,$entry.status,$entry.substatus,$entry.meaning)
+          }
+          Write-Output 'NORTH_TOPIC20_LOGON_SEQUENCE_REVIEW=PASS'
+      register: north_topic20_logon_sequence
+    - name: Show sanitized event metadata to Kali
+      ansible.builtin.debug:
+        var: north_topic20_logon_sequence.output
