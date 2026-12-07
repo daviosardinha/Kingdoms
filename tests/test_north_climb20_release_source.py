@@ -134,6 +134,18 @@ class Climb20ReleaseSourceTests(unittest.TestCase):
             log.write_text(clean + "\nPLAY RECAP ws01 ok=10 changed=2 unreachable=0 failed=0\n",
                            encoding="utf-8")
             assert module.validate_reset_receipt(prior, instance, root) == receipt
+            # A subset may already emit RESET while all 19 publish CLEAN.
+            receipt["stages"][1]["missing"] = wrong_markers[2:]
+            (prior / "summary.json").write_text(json.dumps(receipt), encoding="utf-8")
+            assert module.validate_reset_receipt(prior, instance, root) == receipt
+            # A missing non-RESET marker must never be treated as the known defect.
+            receipt["stages"][1]["missing"].append("NORTH_UNEXPECTED=PASS")
+            (prior / "summary.json").write_text(json.dumps(receipt), encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                module.validate_reset_receipt(prior, instance, root)
+            receipt["stages"][1]["missing"] = wrong_markers[2:]
+            (prior / "summary.json").write_text(json.dumps(receipt), encoding="utf-8")
+            # Refuse resume even after a successful reset if any CLEAN proof is absent.
             log.write_text("unreachable=0 failed=0\n", encoding="utf-8")
             with self.assertRaises(RuntimeError):
                 module.validate_reset_receipt(prior, instance, root)
