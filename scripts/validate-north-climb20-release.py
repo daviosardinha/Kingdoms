@@ -192,6 +192,9 @@ def main():
             print("No interactive attacker exploit is performed, and Topic20 is never manually armed/reset.")
             run("source", ["bash", "scripts/verify-test-source.sh"], report, evidence,
                 env, ["GOAD KINGDOMS SOURCE GATE: READY"], False)
+            run("release-contracts", [sys.executable, "-m", "unittest", "-v",
+                                     "tests.test_north_climb20_release_source"],
+                report, evidence, env, ["Ran 5 tests"], False)
             run("topic20-source", ["bash", "scripts/check-north-topic20-autonomous-source.sh"],
                 report, evidence, env, ["NORTH_TOPIC20_AUTONOMOUS_SOURCE_GATE=PASS"], False)
             runtime("before")
