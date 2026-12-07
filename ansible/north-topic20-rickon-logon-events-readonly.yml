@@ -1,0 +1,79 @@
+---
+# Read-only review of the recent Rickon failed logon on WS01, using Security Event 4625.
+# Does not authenticate as Rickon or alter any Windows state.
+- name: NORTH Topic20 read-only logon failure evidence
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Read sanitized Rickon failed-logon status and substatus
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Incorrect WS01 domain target' }
+          $events=@()
+          try {
+              $events=@(Get-WinEvent -FilterHashtable @{
+                LogName='Security'; Id=4625; StartTime=(Get-Date).AddHours(-6)
+              } -MaxEvents 500 -ErrorAction Stop)
+          } catch {
+              if ($_.FullyQualifiedErrorId -like '*NoMatchingEventsFound*') { $events=@() }
+              else {
+                  Write-Output 'NORTH_TOPIC20_LOGON4625=UNAVAILABLE'
+                  return
+              }
+          }
+          $matches=New-Object 'System.Collections.Generic.List[object]'
+          $lookup=@{
+            '0xC000006A'='BAD_PASSWORD';
+            '0xC0000064'='UNKNOWN_USERNAME';
+            '0xC000006D'='BAD_USERNAME_OR_AUTHENTICATION';
+            '0xC000015B'='LOGON_TYPE_NOT_GRANTED';
+            '0xC0000234'='ACCOUNT_LOCKED';
+            '0xC0000072'='ACCOUNT_DISABLED';
+            '0xC0000193'='ACCOUNT_EXPIRED';
+            '0xC000006F'='LOGON_HOURS';
+            '0xC0000070'='WORKSTATION_RESTRICTION';
+            '0xC000005E'='DOMAIN_LOGON_SERVER_UNAVAILABLE';
+            '0xC0000192'='NETLOGON_SERVICE_UNAVAILABLE'
+          }
+          foreach ($event in $events) {
+              [xml]$x=$event.ToXml()
+              $data=@{}
+              foreach ($node in $x.Event.EventData.Data) {
+                  $data[[string]$node.Name]=[string]$node.'#text'
+              }
+              if ($data.TargetUserName -ine 'rickon.stark') { continue }
+              $domain=[string]$data.TargetDomainName
+              if ($domain -notin @('NORTH','north.sevenkingdoms.local')) { continue }
+              $status=[string]$data.Status
+              $sub=[string]$data.SubStatus
+              $code=$sub.ToUpperInvariant()
+              if ($code -eq '0X0' -or -not $lookup.ContainsKey($code)) { $code=$status.ToUpperInvariant() }
+              $meaning=if ($lookup.ContainsKey($code)) { $lookup[$code] } else { 'UNCLASSIFIED' }
+              $matches.Add([pscustomobject]@{
+                  time=$event.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ssK');
+                  logonType=[string]$data.LogonType;
+                  status=$status;
+                  substatus=$sub;
+                  reason=$meaning
+              })
+              if ($matches.Count -ge 5) { break }
+          }
+          if ($matches.Count -eq 0) {
+              Write-Output 'NORTH_TOPIC20_LOGON4625=NOT_FOUND'
+              Write-Output 'NORTH_TOPIC20_LOGON4625_DIAGNOSIS=INCONCLUSIVE'
+              return
+          }
+          Write-Output 'NORTH_TOPIC20_LOGON4625=FOUND'
+          foreach ($item in $matches) {
+              Write-Output ('NORTH_TOPIC20_LOGON4625_EVENT time={0} logon_type={1} status={2} substatus={3} reason={4}' -f
+                  $item.time,$item.logonType,$item.status,$item.substatus,$item.reason)
+          }
+          Write-Output 'NORTH_TOPIC20_LOGON4625_REVIEW=PASS'
+      register: north_topic20_event4625
+    - name: Show only sanitized failure codes to Kali
+      ansible.builtin.debug:
+        var: north_topic20_event4625.output
