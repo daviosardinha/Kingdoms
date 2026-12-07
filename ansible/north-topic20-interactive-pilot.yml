@@ -320,12 +320,32 @@
               return
           }
           $r=Get-Content '{{ t20_proof }}' -Raw -ErrorAction Stop | ConvertFrom-Json
+          if ($r.schema -ne 1 -or $r.process -cne 'cmd.exe' -or
+              $r.user -cne 'NORTH\rickon.stark' -or $r.session -le 0 -or $r.pid -le 0) {
+            throw 'Interactive shell proof malformed; refuse restoration'
+          }
           $p=Get-CimInstance Win32_Process -Filter "ProcessId=$($r.pid)" -ErrorAction Stop
-          $o=Invoke-CimMethod -InputObject $p -MethodName GetOwner
-          if ($p.Name -ine 'cmd.exe' -or $p.SessionId -ne $r.session -or
-              $p.CommandLine -notmatch 'NORTH_TOPIC20_SYSTEM' -or
-              $o.User -ine 'SYSTEM' -or $o.Domain -ine 'NT AUTHORITY') {
-            throw 'PID reused or token changed; do not kill'
+          $exited=$null -eq $p
+          if ($exited) {
+            # An interactive CMD can be closed by the learner before cleanup.
+            # Do not dereference a vanished PID and never kill another process.
+            $suspects=@(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
+              Where-Object { $_.CommandLine -match 'NORTH_TOPIC20_SYSTEM' })
+            if ($suspects.Count -ne 0) {
+              throw 'Shell proof PID exited but another marked CMD exists; refuse restoration'
+            }
+          } else {
+            # A reused PID or a different command must NOT be terminated.
+            if ($p.Name -ine 'cmd.exe' -or $p.SessionId -ne $r.session -or
+                $p.CommandLine -notmatch 'NORTH_TOPIC20_SYSTEM') {
+              throw 'PID reused or process changed; do not kill'
+            }
+            $o=Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop
+            $sid=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
+            if ($o.User -ine 'SYSTEM' -or $o.Domain -ine 'NT AUTHORITY' -or
+                $sid.Sid -cne 'S-1-5-18') {
+              throw 'Shell token no longer SYSTEM; do not kill'
+            }
           }
           $lines=@(Get-Content '{{ t20_script }}')
           if ($lines.Count -ne 3 -or $lines[2] -cne '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive') {
@@ -335,7 +355,9 @@
           if ((Get-Content -LiteralPath $baseline -Raw -ErrorAction Stop).Trim() -ine 'nt authority\system') {
               throw 'SCM baseline was not SYSTEM; refusing evidence removal'
           }
-          Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
+          if (-not $exited) {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop
+          }
           [IO.File]::WriteAllLines('{{ t20_script }}', @(
             '@echo off',
             'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
@@ -343,7 +365,11 @@
           Remove-Item '{{ t20_proof }}' -Force -ErrorAction Stop
           Remove-Item -LiteralPath $baseline -Force -ErrorAction Stop
           $Ansible.Changed=$true
-          Write-Output 'NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS'
+          if ($exited) {
+            Write-Output 'NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS outcome=VERIFIED_SHELL_ALREADY_EXITED'
+          } else {
+            Write-Output 'NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS outcome=VERIFIED_SHELL_TERMINATED'
+          }
       register: t20_restore
       when: north_t20_interactive_action == 'restore'
     - name: Display restore evidence
