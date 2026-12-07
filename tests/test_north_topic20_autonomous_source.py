@@ -1,0 +1,114 @@
+"""Static contract for NORTH-only automatic Topic20 service recovery.
+
+These tests do not reach Windows or claim a runtime SYSTEM shell.
+The existing 20-technique Windows LPE catalog is intentionally unchanged.
+"""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALL = (ROOT / "ansible/ws01-lpe-install.yml").read_text(encoding="utf-8")
+AUTO = (ROOT / "ansible/north-topic20-autonomous.yml").read_text(encoding="utf-8")
+SERVICE = (ROOT / "ansible/north-topic20-recovery-pilot.yml").read_text(encoding="utf-8")
+HELPER = (ROOT / "ansible/north-topic20-interactive-pilot.yml").read_text(encoding="utf-8")
+SOURCE = (ROOT / "assets/north-topic20/KingdomMetricsSessionShell.cs").read_text(encoding="utf-8")
+PILOT = (ROOT / "scripts/validate-north-topic20-interactive-full.sh").read_text(encoding="utf-8")
+MANIFEST = (ROOT / "playbooks.yml").read_text(encoding="utf-8")
+
+
+class Topic20AutonomousSource(unittest.TestCase):
+    def test_existing_north_manifest_is_preserved(self):
+        self.assertIn("  - ws01-lpe-install.yml", MANIFEST)
+        self.assertIn("  - kingdoms-health-final.yml", MANIFEST)
+        self.assertIn("  - ws01-lpe-install.yml\n", MANIFEST)
+
+    def test_north_only_import_guard(self):
+        self.assertIn("domain_name == 'NORTH'", INSTALL)
+        self.assertIn("north-topic20-recovery-pilot.yml", INSTALL)
+        self.assertIn("north-topic20-interactive-pilot.yml", INSTALL)
+        self.assertIn("north-topic20-autonomous.yml", INSTALL)
+        self.assertNotIn("north-topic20-autonomous.yml", MANIFEST)
+
+    def test_import_order_and_stage_reentrancy(self):
+        order = ["north-topic20-recovery-pilot.yml", "north-topic20-interactive-pilot.yml",
+                 "north-topic20-autonomous.yml"]
+        positions = [INSTALL.index(name) for name in order]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("north_t20_stage_needed", INSTALL)
+        self.assertIn("north_t20_helper_needed", INSTALL)
+        self.assertIn("Partial/colliding Topic20 fixture", INSTALL)
+
+    def test_no_normal_install_exploit(self):
+        self.assertNotIn("north-topic20-rickon-session-write.yml", INSTALL)
+        self.assertNotIn("north-topic20-interactive-learner-write.yml", INSTALL)
+        self.assertNotIn("north_t20_interactive_action: arm", INSTALL)
+        self.assertNotIn("NORTH_RICKON_PASSWORD", INSTALL)
+
+    def test_auto_ws01_only_and_exact_domain(self):
+        self.assertIn("  hosts: ws01", AUTO)
+        self.assertIn("north.sevenkingdoms.local", AUTO)
+        self.assertIn("$env:COMPUTERNAME -ine 'WS01'", AUTO)
+
+    def test_auto_uses_unchanged_scm_service_and_script(self):
+        self.assertIn("Name='KingdomMetricsSvc'", AUTO)
+        self.assertIn("'LocalSystem'", AUTO)
+        self.assertIn("maint.cmd", AUTO)
+        self.assertIn("topic20-owner.json", AUTO)
+        self.assertIn("interactive-owner.json", AUTO)
+        self.assertIn("RUN PROCESS", AUTO)
+
+    def test_auto_repeats_forever_by_day_without_student_interaction(self):
+        self.assertIn("$trigger=$task.Triggers.Create(2)", AUTO)
+        self.assertIn("$trigger.DaysInterval=1", AUTO)
+        self.assertIn("$trigger.Repetition.Interval='PT2M'", AUTO)
+        self.assertIn("$trigger.Repetition.Duration='P1D'", AUTO)
+        self.assertIn("$task.Settings.StartWhenAvailable=$true", AUTO)
+        self.assertIn("$task.Settings.AllowDemandStart=$false", AUTO)
+        self.assertIn("$task.Settings.MultipleInstances=2", AUTO)
+
+    def test_task_runs_only_known_service_as_system(self):
+        self.assertIn("$exe='C:\\Windows\\System32\\sc.exe'", AUTO)
+        self.assertIn("$args='start KingdomMetricsSvc'", AUTO)
+        self.assertIn("$task.Principal.UserId='SYSTEM'", AUTO)
+        self.assertIn("$task.Principal.LogonType=5", AUTO)
+        self.assertNotIn("runas", AUTO.lower())
+        self.assertNotIn("Add-Content", AUTO)
+
+    def test_learner_cannot_modify_or_demand_start(self):
+        self.assertIn("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GR;;;BU)", AUTO)
+        self.assertIn("$registered.SetSecurityDescriptor($sd,0x10)", AUTO)
+        self.assertIn("BLOCKED_LEARNER_TASK_RIGHTS", AUTO)
+        self.assertIn("BLOCKED_UNKNOWN_TRUSTEE", AUTO)
+        self.assertIn("BLOCKED_DACL_MISSING_REQUIRED_RIGHTS", AUTO)
+
+    def test_no_pilot_collisions_or_silent_replacements(self):
+        self.assertIn("Workstation Metrics Automatic Recovery", AUTO)
+        self.assertIn("Workstation Metrics Interactive Refresh", AUTO)
+        self.assertIn("BLOCKED_ONE_TIME_PILOT_ARMED", AUTO)
+        self.assertIn("$folder.RegisterTaskDefinition($name,$task,2", AUTO)
+        self.assertIn("BLOCKED_TASK_CONTRACT_DRIFT", AUTO)
+
+    def test_explicit_safe_pause_resume_remove_lifecycle(self):
+        for action in ("apply", "validate", "pause", "resume", "remove"):
+            self.assertIn("'" + action + "'", AUTO)
+        self.assertIn("north_t20_auto_confirm | bool", AUTO)
+        self.assertIn("BLOCKED_UNCLEAN_SCRIPT_BASELINE", AUTO)
+        self.assertIn("NORTH_TOPIC20_AUTO_READY=PASS", AUTO)
+
+    def test_helper_preserves_actual_system_token_and_rdp_session(self):
+        self.assertIn('WindowsIdentity.GetCurrent().User.Value != "S-1-5-18"', SOURCE)
+        self.assertIn("ExactActiveSession()", SOURCE)
+        self.assertIn("DuplicateTokenEx(source", SOURCE)
+        self.assertIn("SetTokenInformation(target, 12, ref session", SOURCE)
+        self.assertIn("CreateProcessAsUser(target", SOURCE)
+        self.assertIn("if (File.Exists(Proof))", SOURCE)
+
+    def test_existing_manual_pilot_is_separate(self):
+        self.assertIn("north-topic20-rickon-session-write.yml", PILOT)
+        self.assertIn("run independent-arm", PILOT)
+        self.assertNotIn("north-topic20-autonomous.yml", PILOT)
+        self.assertIn("NORTH_TOPIC20_INTERACTIVE_SYSTEM_CMD=PASS", PILOT)
+
+
+if __name__ == "__main__":
+    unittest.main()
