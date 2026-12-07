@@ -107,3 +107,33 @@ class Climb20ReleaseSourceTests(unittest.TestCase):
 
     def test_no_interactive_claims(self):
         test_failed_stage_never_claims_interactive_execution()
+
+    def test_receipt_requires_complete_prior_clean_evidence(self):
+        import tempfile
+        module = load()
+        instance = "abcdef-north-vmware"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prior = root / ("north-climb20-" + instance + "-receipt")
+            prior.mkdir()
+            wrong_markers = ["WINDOWS_LPE_" + topic.upper() + "=RESET"
+                             for topic in module.TOPICS]
+            receipt = {
+                "instance": instance,
+                "status": "FAIL",
+                "stages": [
+                    {"stage": "lpe-vulnerable-before", "status": "PASS"},
+                    {"stage": "lpe-reset", "status": "FAIL", "rc": 0,
+                     "log": "lpe-reset.log", "missing": wrong_markers},
+                ],
+            }
+            (prior / "summary.json").write_text(json.dumps(receipt), encoding="utf-8")
+            clean = "\n".join("WINDOWS_LPE_" + topic.upper() + "=CLEAN"
+                              for topic in module.TOPICS)
+            log = prior / "lpe-reset.log"
+            log.write_text(clean + "\nPLAY RECAP ws01 ok=10 changed=2 unreachable=0 failed=0\n",
+                           encoding="utf-8")
+            assert module.validate_reset_receipt(prior, instance, root) == receipt
+            log.write_text("unreachable=0 failed=0\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                module.validate_reset_receipt(prior, instance, root)
