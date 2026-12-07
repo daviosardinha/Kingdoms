@@ -18,8 +18,8 @@
     - name: Require exact explicit operation
       ansible.builtin.assert:
         that:
-          - north_t20_interactive_action in ['status','preflight','install','validate','arm','observe','disarm','restore','remove']
-          - north_t20_interactive_action in ['status','preflight','validate','observe'] or (north_t20_interactive_execute | bool)
+          - north_t20_interactive_action in ['status','preflight','install','validate','arm','observe','observe-auto','disarm','restore','remove']
+          - north_t20_interactive_action in ['status','preflight','validate','observe','observe-auto'] or (north_t20_interactive_execute | bool)
     - name: Verify actual isolated NORTH workstation
       ansible.windows.win_powershell:
         script: |
@@ -142,7 +142,7 @@
           }
           Write-Output 'NORTH_TOPIC20_INTERACTIVE_HELPER_VALID=PASS'
       register: t20_valid
-      when: north_t20_interactive_action in ['install','validate','arm','observe','disarm','restore','remove']
+      when: north_t20_interactive_action in ['install','validate','arm','observe','observe-auto','disarm','restore','remove']
     - name: Display validation evidence
       ansible.builtin.debug:
         var: t20_valid.output
@@ -214,7 +214,19 @@
       ansible.windows.win_powershell:
         script: |
           $Ansible.Changed=$false
-          $task=Get-ScheduledTask -TaskName '{{ t20_trigger }}' -ErrorAction Stop
+          # The interactive pilot keeps the exact one-shot task contract.
+          # Autonomous mode instead verifies NORTH's recurring, installation-owned task.
+          $auto = '{{ north_t20_interactive_action }}' -eq 'observe-auto'
+          $name = if ($auto) { 'Workstation Metrics Automatic Recovery' } else { '{{ t20_trigger }}' }
+          $task=Get-ScheduledTask -TaskName $name -ErrorAction Stop
+          if ($auto) {
+              if ($task.State -eq 'Disabled' -or
+                  @($task.Triggers).Count -ne 1 -or
+                  $task.Triggers[0].Repetition.Interval -ne 'PT2M' -or
+                  @($task.Triggers[0]).Count -ne 1) {
+                  throw 'NORTH Topic20 automatic maintenance schedule drift'
+              }
+          }
           if (@($task.Actions).Count -ne 1 -or
               $task.Actions[0].Execute -ine 'C:\Windows\System32\sc.exe' -or
               $task.Actions[0].Arguments -cne 'start KingdomMetricsSvc' -or
@@ -248,7 +260,7 @@
           Write-Output 'NORTH_TOPIC20_INTERACTIVE_SCM_BASELINE_SYSTEM=PASS'
           Write-Output "NORTH_TOPIC20_INTERACTIVE_SYSTEM=PASS pid=$($p.ProcessId) session=$($p.SessionId)"
       register: t20_observe
-      when: north_t20_interactive_action == 'observe'
+      when: north_t20_interactive_action in ['observe','observe-auto']
     - name: Display SYSTEM process evidence
       ansible.builtin.debug:
         var: t20_observe.output
