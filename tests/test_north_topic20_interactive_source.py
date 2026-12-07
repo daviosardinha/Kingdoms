@@ -38,7 +38,9 @@ class InteractiveSourceContracts(unittest.TestCase):
         self.assertNotIn("hosts: all", PLAYBOOK)
     def test_scheduled_trigger_is_disabled_until_dacl_verified(self):
         self.assertIn('New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -Disable -DisallowDemandStart', PLAYBOOK)
-        self.assertIn("$task.SetSecurityDescriptor($locked,0)", PLAYBOOK)
+        self.assertIn("$task.SetSecurityDescriptor($locked,0x10)", PLAYBOOK)
+        self.assertNotIn("$task.SetSecurityDescriptor($locked,0)", PLAYBOOK)
+        self.assertIn('$got.DiscretionaryAcl.Count -ne 3', PLAYBOOK)
         self.assertIn("$task.GetSecurityDescriptor(4)", PLAYBOOK)
         self.assertIn('NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS', PLAYBOOK)
         self.assertLess(PLAYBOOK.index('New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -Disable'),
