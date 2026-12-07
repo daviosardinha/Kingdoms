@@ -125,13 +125,54 @@ def run(stage, command, report, evidence, env, markers=(), ansible=False, timeou
     return output
 
 
+
+def validate_reset_receipt(previous, instance, evidence_root):
+    """Allow resume only after the exact earlier reset reached successful Ansible clean validation."""
+    require(previous is not None, "Resume requires --previous-evidence")
+    require(previous.is_dir() and not previous.is_symlink(), "Previous evidence directory is missing or linked")
+    require(previous.parent == evidence_root and previous.resolve().parent == evidence_root.resolve(),
+            "Previous evidence is not directly inside the protected evidence root")
+    require(previous.name.startswith("north-climb20-" + instance + "-"),
+            "Previous evidence belongs to another instance")
+    summary = previous / "summary.json"
+    logfile = previous / "lpe-reset.log"
+    require(all(p.is_file() and not p.is_symlink() for p in (summary, logfile)),
+            "Previous summary or reset log is unavailable")
+    receipt = json.loads(summary.read_text(encoding="utf-8"))
+    require(receipt.get("instance") == instance and receipt.get("status") == "FAIL",
+            "Previous run is not the expected failed release run")
+    stages = receipt.get("stages", [])
+    require(any(s.get("stage") == "lpe-vulnerable-before" and s.get("status") == "PASS"
+                for s in stages), "Previous vulnerable-state acceptance did not pass")
+    reset = [s for s in stages if s.get("stage") == "lpe-reset"]
+    require(len(reset) == 1 and reset[0].get("status") == "FAIL" and
+            reset[0].get("rc") == 0 and reset[0].get("log") == "lpe-reset.log",
+            "Previous reset was not an Ansible-successful marker-only failure")
+    expected_wrong_markers = {"WINDOWS_LPE_" + topic.upper() + "=RESET" for topic in TOPICS}
+    require(set(reset[0].get("missing", [])) == expected_wrong_markers,
+            "Previous reset failed for reasons beyond the known missing-marker defect")
+    require(not any(s.get("stage") in ("lpe-clean", "lpe-apply", "lpe-vulnerable-after")
+                    for s in stages), "Previous run continued past reset; refusing ambiguous resume")
+    output = logfile.read_text(encoding="utf-8", errors="replace")
+    require("unreachable=0" in output and "failed=0" in output,
+            "Previous reset lacks a clean Ansible play recap")
+    for topic in TOPICS:
+        require("WINDOWS_LPE_" + topic.upper() + "=CLEAN" in output,
+                "Previous reset did not publish clean-state evidence for " + topic)
+    return receipt
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("instance")
     parser.add_argument("--execute", action="store_true", required=True)
     parser.add_argument("--confirm-transient-right", action="store_true", required=True)
     parser.add_argument("--confirm-reversible-cycle", action="store_true", required=True)
+    parser.add_argument("--resume-after-reset", action="store_true")
+    parser.add_argument("--previous-evidence", type=Path)
     args = parser.parse_args()
+    require(args.resume_after_reset or args.previous_evidence is None,
+            "--previous-evidence is only accepted with --resume-after-reset")
     provider, ansible, inventory = preflight(args.instance)
     e_root = Path.home() / "Kingdoms-evidence"
     require(not e_root.is_symlink(), "Evidence root may not be a symlink")
@@ -188,22 +229,30 @@ def main():
                 raise RuntimeError("Another Climb20 release run is active") from exc
             print("===== NORTH EXACT 20-TOPIC ACCEPTANCE =====", flush=True)
             print("Instance=" + args.instance + " Evidence=" + str(evidence), flush=True)
-            print("Will reset/reapply 19 owned fixtures; stored RunAs temporarily changes/restores SeBatchLogonRight.")
+            if args.resume_after_reset:
+                validate_reset_receipt(args.previous_evidence, args.instance, e_root)
+                print("[PASS] Prior reset receipt confirms clean state for all 19 owned fixtures")
+                print("[INFO] Resume will validate CLEAN again before reapplying; RESET will NOT rerun")
+            else:
+                print("Will reset/reapply 19 owned fixtures; stored RunAs temporarily changes/restores SeBatchLogonRight.")
             print("No interactive attacker exploit is performed, and Topic20 is never manually armed/reset.")
             run("source", ["bash", "scripts/verify-test-source.sh"], report, evidence,
                 env, ["GOAD KINGDOMS SOURCE GATE: READY"], False)
             run("release-contracts", [sys.executable, "-m", "unittest", "-v",
                                      "tests.test_north_climb20_release_source"],
-                report, evidence, env, ["Ran 5 tests"], False)
+                report, evidence, env, ["Ran 6 tests"], False)
             run("topic20-source", ["bash", "scripts/check-north-topic20-autonomous-source.sh"],
                 report, evidence, env, ["NORTH_TOPIC20_AUTONOMOUS_SOURCE_GATE=PASS"], False)
             runtime("before")
             foundation("before")
             check_topic20("before")
-            check_lpe("lpe-vulnerable-before", "validate", "vulnerable", "VULNERABLE")
-            check_lpe("lpe-reset", "reset", "vulnerable", "RESET")
+            if not args.resume_after_reset:
+                check_lpe("lpe-vulnerable-before", "validate", "vulnerable", "VULNERABLE")
+                # Reset and apply tasks do not publish their own operation markers.
+                # Their subsequent validate tasks publish CLEAN and VULNERABLE.
+                check_lpe("lpe-reset", "reset", "vulnerable", "CLEAN")
             check_lpe("lpe-clean", "validate", "clean", "CLEAN")
-            check_lpe("lpe-apply", "apply", "vulnerable", "APPLIED")
+            check_lpe("lpe-apply", "apply", "vulnerable", "VULNERABLE")
             check_lpe("lpe-vulnerable-after", "validate", "vulnerable", "VULNERABLE")
             check_topic20("after")
             foundation("after")
