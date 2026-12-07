@@ -13,6 +13,7 @@ SERVICE = (ROOT / "ansible/north-topic20-recovery-pilot.yml").read_text(encoding
 HELPER = (ROOT / "ansible/north-topic20-interactive-pilot.yml").read_text(encoding="utf-8")
 SOURCE = (ROOT / "assets/north-topic20/KingdomMetricsSessionShell.cs").read_text(encoding="utf-8")
 PILOT = (ROOT / "scripts/validate-north-topic20-interactive-full.sh").read_text(encoding="utf-8")
+PILOT_WRAPPER = (ROOT / "scripts/run-north-topic20-interactive-pilot.sh").read_text(encoding="utf-8")
 AUTONOMOUS_RUNNER = (ROOT / "scripts/validate-north-topic20-autonomous.sh").read_text(encoding="utf-8")
 READONLY = (ROOT / "ansible/north-topic20-autonomous-readonly.yml").read_text(encoding="utf-8")
 UPGRADE = (ROOT / "scripts/upgrade-north-topic20-replay-helper.sh").read_text(encoding="utf-8")
@@ -181,7 +182,7 @@ class Topic20AutonomousSource(unittest.TestCase):
 
     def test_upgrade_wrapper_accepts_verified_inner_install_success(self):
         self.assertIn("run new-helper-install NORTH_TOPIC20_PILOT_STAGE=PASS pilot install", UPGRADE)
-        self.assertIn("NORTH_TOPIC20_INTERACTIVE_HELPER_INSTALLED=PASS", PILOT)
+        self.assertIn("NORTH_TOPIC20_INTERACTIVE_HELPER_INSTALLED=PASS", PILOT_WRAPPER)
 
     def test_partial_upgrade_resume_is_scoped_and_checks_installed_provenance(self):
         self.assertIn("new-helper-install.log", RESUME)
