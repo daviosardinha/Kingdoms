@@ -294,4 +294,3 @@ can further establish repeatability without changing the present result.
 ## Historical bounded proof (superseded)
 
 The 2026-12-05 fixed file proof was successful and remains recorded in this PR. Its `KingdomIfeoProof.txt` artifact is not created by the current interactive candidate. Do not reuse the previous file-based validation as evidence that an interactive CMD exists.
-
