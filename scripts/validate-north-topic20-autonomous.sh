@@ -75,3 +75,37 @@ for marker in 'NORTH_TOPIC20_STATE_SCRIPT=ORIGINAL_TWO_LINE' 'NORTH_TOPIC20_STAT
 done
 run rickon-medium-write NORTH_TOPIC20_RICKON_WRITE=PASS play north-topic20-rickon-session-write.yml '{}'
 grep -Fq 'NORTH_TOPIC20_RICKON_SESSION_MEDIUM=PASS' "$E/rickon-medium-write.log"
+STAGE=autonomous-observe
+proved=false
+# Poll Windows evidence. Do not manually arm any one-time task.
+for attempt in $(seq 1 50); do
+  if play north-topic20-interactive-pilot.yml '{"north_t20_interactive_action":"observe"}' >"$E/$STAGE.log" 2>&1 &&
+     grep -Fq 'NORTH_TOPIC20_INTERACTIVE_SYSTEM=PASS' "$E/$STAGE.log" &&
+     grep -Eq 'unreachable=0[[:space:]]+failed=0' "$E/$STAGE.log"; then
+    proved=true
+    break
+  fi
+  sleep 5
+done
+[[ "$proved" == true ]] || {
+  tail -n 40 "$E/$STAGE.log" >&2
+  echo '[FAIL] Autonomous maintenance did not produce the interactive SYSTEM process' >&2
+  exit 1
+}
+echo '[PASS] Automatic recovery produced a SYSTEM process inside Rickon RDP session'
+# Freeze the recurring task during cleanup. Never risk another service failure
+# while the exact shell process and script are being restored.
+run auto-pause NORTH_TOPIC20_AUTO_TASK_STATE=DISABLED play north-topic20-autonomous.yml '{"north_t20_auto_action":"pause","north_t20_auto_confirm":true}'
+run scoped-restore NORTH_TOPIC20_INTERACTIVE_RESTORED=PASS play north-topic20-interactive-pilot.yml '{"north_t20_interactive_action":"restore","north_t20_interactive_execute":true}'
+if grep -Fq 'ABORTED_NO_SHELL_PROOF' "$E/scoped-restore.log"; then
+  echo '[FAIL] Aborted without verified SYSTEM shell' >&2
+  exit 1
+fi
+run auto-resume NORTH_TOPIC20_AUTO_TASK_STATE=ENABLED play north-topic20-autonomous.yml '{"north_t20_auto_action":"resume","north_t20_auto_confirm":true}'
+run final-state NORTH_TOPIC20_STATE_INSPECTION=PASS play north-topic20-failed-arm-readonly.yml '{}'
+for marker in 'NORTH_TOPIC20_STATE_SCRIPT=ORIGINAL_TWO_LINE' 'NORTH_TOPIC20_STATE_TRIGGER=ABSENT' 'NORTH_TOPIC20_STATE_SHELL_PROOF=False'; do
+  grep -Fq "$marker" "$E/final-state.log" || { echo "[FAIL] final state missing: $marker" >&2; exit 1; }
+done
+run auto-final NORTH_TOPIC20_AUTO_READY=PASS play north-topic20-autonomous.yml '{"north_t20_auto_action":"validate"}'
+echo 'NORTH_TOPIC20_AUTONOMOUS_SYSTEM_CMD=PASS'
+echo 'NORTH_TOPIC20_AUTONOMOUS_CLEANUP=PASS'
