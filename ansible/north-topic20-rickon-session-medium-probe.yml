@@ -34,6 +34,15 @@
           if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
               throw 'Temp directory reparse point refused'
           }
+          # A previous failed run must leave no task or proof behind.
+          $leftoverTasks=@(Get-ScheduledTask -TaskName 'Kingdoms T20 Rickon Token Probe *' -ErrorAction SilentlyContinue)
+          if ($leftoverTasks.Count -ne 0) {
+              throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL stale token-probe task detected; review before rerun'
+          }
+          $leftoverProofs=@(Get-ChildItem -LiteralPath $dir -Filter 'kingdoms-t20-token-probe-*.txt' -File -ErrorAction Stop)
+          if ($leftoverProofs.Count -ne 0) {
+              throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL stale token-probe evidence detected; review before rerun'
+          }
           $id=[Guid]::NewGuid().ToString('N')
           $name="Kingdoms T20 Rickon Token Probe $id"
           $proof=Join-Path $dir "kingdoms-t20-token-probe-$id.txt"
@@ -60,11 +69,85 @@
               # No trigger: the temporary task cannot start on a schedule.
               Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
               $created=$true
+              $Ansible.Changed=$true  # Temporary task was created, even if subsequently removed.
               $task=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
-              if ($task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
-                  $task.Principal.UserId -ine 'NORTH\rickon.stark' -or @($task.Triggers | Where-Object { $null -ne $_ }).Count -ne 0) {
-                  throw 'Unexpected scheduled task principal, runlevel or triggers'
+              $logon=[string]$task.Principal.LogonType
+              $level=[string]$task.Principal.RunLevel
+              $principalId=[string]$task.Principal.UserId
+              $triggers=@($task.Triggers | Where-Object { $null -ne $_ })
+              # Compare SID, not the presentation of a domain-qualified username.
+              try {
+                  $actualSid=if ($principalId -match '^S-1-[0-9-]+
+              Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+              for ($i=0;$i -lt 30;$i++) {
+                  if (Test-Path -LiteralPath $proof -PathType Leaf) { break }
+                  Start-Sleep -Seconds 1
               }
+              if (-not (Test-Path -LiteralPath $proof -PathType Leaf)) { throw 'No token proof emitted' }
+              $values=@{}
+              foreach ($line in @(Get-Content -LiteralPath $proof -ErrorAction Stop)) {
+                  if ($line -match '^([a-z]+)=(.*)$') { $values[$matches[1]]=$matches[2] }
+              }
+              if ($values.name -ine 'NORTH\rickon.stark' -or $values.sid -ne $sid -or
+                  $values.integrity -ne 'S-1-16-8192' -or [int]$values.session -ne $session) {
+                  throw ('Unexpected Rickon token: user={0} label={1} session={2} expectedSession={3}' -f
+                    $values.name,$values.integrity,$values.session,$session)
+              }
+              $passed=$true
+          }
+          finally {
+              if ($created) {
+                  $t=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+                  if ($t -and $t.State -eq 'Running') {
+                      Stop-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+                  }
+                  if ($t) {
+                      Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false -ErrorAction Stop
+                  }
+              }
+              if (Test-Path -LiteralPath $proof) {
+                  Remove-Item -LiteralPath $proof -Force -ErrorAction Stop
+              }
+              $cleanupOk=(-not (Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue)) -and
+                  (-not (Test-Path -LiteralPath $proof))
+              if (-not $cleanupOk) { throw 'Scoped token-probe cleanup failed' }
+          }
+          $after=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($after.Count -ne 2 -or $after[0] -cne $original[0] -or
+              $after[1] -cne $original[1]) { throw 'Recovery script changed unexpectedly' }
+          if (-not $passed) { throw 'Rickon session token validation failed' }
+          Write-Output "NORTH_TOPIC20_RICKON_RDP_SESSION=PASS ID=$session"
+          Write-Output 'NORTH_TOPIC20_RICKON_SESSION_MEDIUM=PASS'
+          Write-Output 'NORTH_TOPIC20_RICKON_TEMP_CLEANUP=PASS'
+          Write-Output 'NORTH_TOPIC20_MEDIUM_SESSION_PROBE=PASS'
+      register: north_topic20_probe
+    - name: Publish exact evidence to Kali
+      ansible.builtin.debug:
+        var: north_topic20_probe.output
+) {
+                      $principalId
+                  } else {
+                      ([Security.Principal.NTAccount]::new($principalId)).Translate(
+                        [Security.Principal.SecurityIdentifier]).Value
+                  }
+              } catch {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL cannot resolve registered task principal: {0}' -f $principalId)
+              }
+              if ($actualSid -cne $sid) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL PRINCIPAL_SID expected={0} actual={1}' -f $sid,$actualSid)
+              }
+              if ($logon -notin @('Interactive','InteractiveToken','3')) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL LOGON_TYPE actual={0}' -f $logon)
+              }
+              if ($level -notin @('Limited','LeastPrivilege','0')) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL RUN_LEVEL actual={0}' -f $level)
+              }
+              if ($triggers.Count -ne 0) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL TRIGGER_COUNT actual={0}' -f $triggers.Count)
+              }
+              Write-Output 'NORTH_TOPIC20_MEDIUM_PROBE_PRINCIPAL=PASS'
+              Write-Output 'NORTH_TOPIC20_MEDIUM_PROBE_RUNLEVEL=PASS'
+              Write-Output 'NORTH_TOPIC20_MEDIUM_PROBE_NO_TRIGGERS=PASS'
               Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
               for ($i=0;$i -lt 30;$i++) {
                   if (Test-Path -LiteralPath $proof -PathType Leaf) { break }
