@@ -42,11 +42,11 @@
           }
           $leftoverProofs=@(Get-ChildItem -LiteralPath $dir -Filter 'kingdoms-t20-learner-write-*.txt' -File -ErrorAction Stop)
           if ($leftoverProofs.Count -ne 0) {
-              throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL stale token-probe evidence detected; review before rerun'
+              throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL stale learner-write evidence detected; review before rerun'
           }
           $id=[Guid]::NewGuid().ToString('N')
-          $name="Kingdoms T20 Rickon Token Probe $id"
-          $proof=Join-Path $dir "kingdoms-t20-token-probe-$id.txt"
+          $name="Kingdoms T20 Rickon Learner Write $id"
+          $proof=Join-Path $dir "kingdoms-t20-learner-write-$id.txt"
           $created=$false
           $passed=$false
           $cleanupOk=$false
