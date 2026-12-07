@@ -79,7 +79,7 @@ STAGE=autonomous-observe
 proved=false
 # Poll Windows evidence. Do not manually arm any one-time task.
 for attempt in $(seq 1 50); do
-  if play north-topic20-interactive-pilot.yml '{"north_t20_interactive_action":"observe"}' >"$E/$STAGE.log" 2>&1 &&
+  if play north-topic20-interactive-pilot.yml '{"north_t20_interactive_action":"observe-auto"}' >"$E/$STAGE.log" 2>&1 &&
      grep -Fq 'NORTH_TOPIC20_INTERACTIVE_SYSTEM=PASS' "$E/$STAGE.log" &&
      grep -Eq 'unreachable=0[[:space:]]+failed=0' "$E/$STAGE.log"; then
     proved=true
