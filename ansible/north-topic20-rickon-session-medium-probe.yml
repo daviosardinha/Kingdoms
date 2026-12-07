@@ -1,0 +1,113 @@
+---
+# Disposable Kali-controlled check of Rickon's existing RDP session token.
+# Does not change maint.cmd or launch the service recovery action.
+- name: NORTH Topic20 existing Rickon RDP Medium-integrity qualification
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Run a temporary least-privilege task and clean up its evidence
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Incorrect workstation' }
+          $original=@('@echo off','whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt')
+          $script='C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $lines=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($lines.Count -ne 2 -or $lines[0] -cne $original[0] -or
+              $lines[1] -cne $original[1]) { throw 'Recovery script is not restored' }
+          if (Get-ScheduledTask -TaskName 'Workstation Metrics Interactive Refresh' -ErrorAction SilentlyContinue) {
+              throw 'SYSTEM recovery trigger is already armed'
+          }
+          $sessions=(& quser.exe 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'RDP enumeration failed' }
+          $active=[regex]::Matches($sessions,'(?mi)^\s*>?rickon\.stark\s+rdp-tcp\S*\s+(\d+)\s+Active(?:\s|$)')
+          if ($active.Count -ne 1) { throw 'Expected exactly one active Rickon RDP session' }
+          $session=[int]$active[0].Groups[1].Value
+          $sid=([Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([Security.Principal.SecurityIdentifier]).Value
+          $profiles=@(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction Stop)
+          if ($profiles.Count -ne 1 -or -not $profiles[0].Loaded) { throw 'Rickon profile is not loaded' }
+          $dir=Join-Path $profiles[0].LocalPath 'AppData\Local\Temp'
+          if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw 'Rickon Temp folder absent' }
+          if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+              throw 'Temp directory reparse point refused'
+          }
+          $id=[Guid]::NewGuid().ToString('N')
+          $name="Kingdoms T20 Rickon Token Probe $id"
+          $proof=Join-Path $dir "kingdoms-t20-token-probe-$id.txt"
+          $created=$false
+          $passed=$false
+          $cleanupOk=$false
+          try {
+              $body=@'
+          $ErrorActionPreference='Stop'
+          $user=[Security.Principal.WindowsIdentity]::GetCurrent()
+          $groups=(& whoami.exe /groups | Out-String)
+          $label=[regex]::Match($groups,'S-1-16-\d+').Value
+          $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+          [IO.File]::WriteAllLines('__PROOF__',@(
+              "name=$($user.Name)","sid=$($user.User.Value)",
+              "integrity=$label","session=$session"
+          ),[Text.Encoding]::ASCII)
+          '@
+              $body=$body.Replace('__PROOF__',$proof)
+              $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+              $action=New-ScheduledTaskAction -Execute 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Argument "-NoProfile -NonInteractive -EncodedCommand $encoded"
+              $principal=New-ScheduledTaskPrincipal -UserId 'NORTH\rickon.stark' -LogonType Interactive -RunLevel Limited
+              $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+              # No trigger: the temporary task cannot start on a schedule.
+              Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
+              $created=$true
+              $task=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+              if ($task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
+                  $task.Principal.UserId -ine 'NORTH\rickon.stark' -or @($task.Triggers).Count -ne 0) {
+                  throw 'Unexpected scheduled task principal, runlevel or triggers'
+              }
+              Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+              for ($i=0;$i -lt 30;$i++) {
+                  if (Test-Path -LiteralPath $proof -PathType Leaf) { break }
+                  Start-Sleep -Seconds 1
+              }
+              if (-not (Test-Path -LiteralPath $proof -PathType Leaf)) { throw 'No token proof emitted' }
+              $values=@{}
+              foreach ($line in @(Get-Content -LiteralPath $proof -ErrorAction Stop)) {
+                  if ($line -match '^([a-z]+)=(.*)$') { $values[$matches[1]]=$matches[2] }
+              }
+              if ($values.name -ine 'NORTH\rickon.stark' -or $values.sid -ne $sid -or
+                  $values.integrity -ne 'S-1-16-8192' -or [int]$values.session -ne $session) {
+                  throw ('Unexpected Rickon token: user={0} label={1} session={2} expectedSession={3}' -f
+                    $values.name,$values.integrity,$values.session,$session)
+              }
+              $passed=$true
+          }
+          finally {
+              if ($created) {
+                  $t=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+                  if ($t -and $t.State -eq 'Running') {
+                      Stop-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+                  }
+                  if ($t) {
+                      Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false -ErrorAction Stop
+                  }
+              }
+              if (Test-Path -LiteralPath $proof) {
+                  Remove-Item -LiteralPath $proof -Force -ErrorAction Stop
+              }
+              $cleanupOk=(-not (Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue)) -and
+                  (-not (Test-Path -LiteralPath $proof))
+              if (-not $cleanupOk) { throw 'Scoped token-probe cleanup failed' }
+          }
+          $after=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($after.Count -ne 2 -or $after[0] -cne $original[0] -or
+              $after[1] -cne $original[1]) { throw 'Recovery script changed unexpectedly' }
+          if (-not $passed) { throw 'Rickon session token validation failed' }
+          Write-Output "NORTH_TOPIC20_RICKON_RDP_SESSION=PASS ID=$session"
+          Write-Output 'NORTH_TOPIC20_RICKON_SESSION_MEDIUM=PASS'
+          Write-Output 'NORTH_TOPIC20_RICKON_TEMP_CLEANUP=PASS'
+          Write-Output 'NORTH_TOPIC20_MEDIUM_SESSION_PROBE=PASS'
+      register: north_topic20_probe
+    - name: Publish exact evidence to Kali
+      ansible.builtin.debug:
+        var: north_topic20_probe.output
