@@ -127,8 +127,12 @@
           if (-not $raw.DiscretionaryAcl) { throw 'NORTH_TOPIC20_AUTO=BLOCKED_MISSING_DACL' }
           $sys=$false; $admins=$false; $users=$false
           foreach ($ace in $raw.DiscretionaryAcl) {
-              if ($ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or
-                  ($ace.AceFlags -band [Security.AccessControl.AceFlags]::Inherited)) {
+              # RawAcl returns GenericAce elements. Compare their real type
+              # and textual AceType without PowerShell enum coercion/casts.
+              # Only explicit, unflagged allow ACEs are valid here.
+              if ($ace -isnot [Security.AccessControl.CommonAce] -or
+                  $ace.AceType.ToString() -cne 'AccessAllowed' -or
+                  $ace.IsInherited -or [int]$ace.AceFlags -ne 0) {
                   throw 'NORTH_TOPIC20_AUTO=BLOCKED_UNEXPECTED_ACE'
               }
               $sid=$ace.SecurityIdentifier.Value
@@ -153,7 +157,7 @@
           if (-not ($sys -and $admins -and $users)) {
               throw 'NORTH_TOPIC20_AUTO=BLOCKED_DACL_MISSING_REQUIRED_RIGHTS'
           }
-          if (($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -eq 0) {
+          if ((([int]$raw.ControlFlags) -band 4096) -eq 0) {
               throw 'NORTH_TOPIC20_AUTO=BLOCKED_INHERITABLE_DACL'
           }
           # Only enable after all checks; a DACL failure must leave a new
