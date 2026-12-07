@@ -32,7 +32,6 @@ STEP=source-validation
 finish() {
   rc=$?
   trap - EXIT
-  unset NORTH_RICKON_PASSWORD
   if [[ "$rc" == 0 ]]; then RESULT=PASS; else RESULT=FAIL; fi
   printf 'NORTH_TOPIC20_FULL_ACCEPTANCE=%s\nLAST_STAGE=%s\nCOMMIT=%s\nEVIDENCE=%s\n' \
     "$RESULT" "$STEP" "$(git rev-parse HEAD)" "$E" | tee "$E/summary.txt"
@@ -67,7 +66,7 @@ regress() {
   local file="$1" extra="$2"
   "$A" "${INV[@]}" "$ROOT/ansible/$file" -e "$extra"
 }
-for playbook in north-topic20-interactive-pilot.yml north-topic20-interactive-learner-write.yml \
+for playbook in north-topic20-interactive-pilot.yml north-topic20-rickon-session-write.yml \
   north-topic20-recovery-pilot.yml north-topic20-independent-trigger.yml windows-lpe.yml \
   course1-phase04-foothold.yml north-exercise-health-readonly.yml; do
   "$A" "${INV[@]}" --syntax-check "$ROOT/ansible/$playbook" >"$E/syntax-${playbook}.log" 2>&1 || {
@@ -79,17 +78,14 @@ python3 -m unittest -v tests.test_north_topic20_interactive_source >"$E/source-t
 }
 echo '[PASS] Source checks and Ansible syntax'
 run helper-before NORTH_TOPIC20_INTERACTIVE_HELPER_VALID=PASS pilot validate
-STEP=rickon-secret
-if [[ -z "${NORTH_RICKON_PASSWORD:-}" ]]; then
-  read -r -s -p 'NORTH Rickon domain password (Kali only): ' NORTH_RICKON_PASSWORD
-  printf '\n'
-fi
-[[ -n "$NORTH_RICKON_PASSWORD" ]] || { echo '[FAIL] Rickon password missing' >&2; exit 1; }
-export NORTH_RICKON_PASSWORD
 run rickon-medium-write NORTH_TOPIC20_RICKON_WRITE=PASS \
-  "$A" "${INV[@]}" "$ROOT/ansible/north-topic20-interactive-learner-write.yml" \
-  -e '{"north_t20_learner_write_execute":true}'
-unset NORTH_RICKON_PASSWORD
+  "$A" "${INV[@]}" "$ROOT/ansible/north-topic20-rickon-session-write.yml"
+for marker in NORTH_TOPIC20_RICKON_SESSION_MEDIUM=PASS NORTH_TOPIC20_RICKON_TEMP_CLEANUP=PASS; do
+  if ! grep -Fq "$marker" "$E/rickon-medium-write.log"; then
+    echo "[FAIL] Rickon Medium-session provenance missing: $marker" >&2
+    exit 1
+  fi
+done
 run independent-arm NORTH_TOPIC20_INTERACTIVE_TASK_DACL=PASS pilot arm
 if ! grep -Fq 'NORTH_TOPIC20_INTERACTIVE_TRIGGER_ARMED=PASS' "$E/independent-arm.log"; then
   echo '[FAIL] Independent trigger not verified as armed' >&2; exit 1
