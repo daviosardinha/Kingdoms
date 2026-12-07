@@ -12,4 +12,7 @@ for p in ws01-lpe-install.yml north-topic20-autonomous.yml north-topic20-autonom
   "$A" -i "$ROOT/ad/NORTH/data/inventory" -i "$ROOT/globalsettings.ini" \
     --syntax-check "$ROOT/ansible/$p"
 done
+for sh in scripts/upgrade-north-topic20-replay-helper.sh scripts/validate-north-topic20-autonomous.sh; do
+  bash -n "$ROOT/$sh"
+done
 echo 'NORTH_TOPIC20_AUTONOMOUS_SOURCE_GATE=PASS'
