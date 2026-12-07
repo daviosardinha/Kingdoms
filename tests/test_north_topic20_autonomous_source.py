@@ -82,6 +82,17 @@ class Topic20AutonomousSource(unittest.TestCase):
         self.assertIn("BLOCKED_UNKNOWN_TRUSTEE", AUTO)
         self.assertIn("BLOCKED_DACL_MISSING_REQUIRED_RIGHTS", AUTO)
 
+    def test_new_task_is_disabled_until_acl_and_action_pass(self):
+        self.assertIn("$task.Settings.Enabled=$false", AUTO)
+        self.assertIn("BLOCKED_TASK_CONTRACT_DRIFT", AUTO)
+        self.assertIn("BLOCKED_DACL_MISSING_REQUIRED_RIGHTS", AUTO)
+        self.assertIn("BLOCKED_INHERITABLE_DACL", AUTO)
+        self.assertIn("if ($operation -eq 'apply' -and -not $registered.Enabled)", AUTO)
+        self.assertLess(AUTO.index("$task.Settings.Enabled=$false"),
+                        AUTO.index("BLOCKED_DACL_MISSING_REQUIRED_RIGHTS"))
+        self.assertLess(AUTO.index("BLOCKED_DACL_MISSING_REQUIRED_RIGHTS"),
+                        AUTO.index("if ($operation -eq 'apply' -and -not $registered.Enabled)"))
+
     def test_no_pilot_collisions_or_silent_replacements(self):
         self.assertIn("Workstation Metrics Automatic Recovery", AUTO)
         self.assertIn("Workstation Metrics Interactive Refresh", AUTO)
