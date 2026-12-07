@@ -5,6 +5,7 @@ The existing 20-technique Windows LPE catalog is intentionally unchanged.
 """
 from pathlib import Path
 import unittest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = (ROOT / "ansible/ws01-lpe-install.yml").read_text(encoding="utf-8")
@@ -22,6 +23,22 @@ MANIFEST = (ROOT / "playbooks.yml").read_text(encoding="utf-8")
 
 
 class Topic20AutonomousSource(unittest.TestCase):
+    def test_ws01_lpe_conditions_belong_to_roles_not_plays(self):
+        plays = yaml.safe_load(INSTALL)
+        seeded = [play for play in plays if isinstance(play, dict)
+                  and str(play.get("name", "")).startswith("Seed the ")]
+        self.assertEqual(len(seeded), 2)
+        for play in seeded:
+            self.assertNotIn("when", play)
+            self.assertEqual(len(play["roles"]), 1)
+            self.assertEqual(play["roles"][0]["role"], "windows_lpe")
+            self.assertIn("when", play["roles"][0])
+        self.assertEqual(seeded[0]["roles"][0]["when"], "domain_name != 'NORTH'")
+        self.assertEqual(seeded[1]["roles"][0]["when"], "domain_name == 'NORTH'")
+        self.assertEqual(seeded[0]["roles"][0]["vars"]["windows_lpe_profile"], "full-lpe")
+        self.assertEqual(seeded[1]["roles"][0]["vars"]["windows_lpe_profile"], "none")
+        self.assertTrue(seeded[1]["roles"][0]["vars"]["windows_lpe_allow_candidate"])
+
     def test_existing_north_manifest_is_preserved(self):
         self.assertIn("  - ws01-lpe-install.yml", MANIFEST)
         self.assertIn("  - kingdoms-health-final.yml", MANIFEST)
