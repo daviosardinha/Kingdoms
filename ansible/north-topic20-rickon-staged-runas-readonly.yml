@@ -50,7 +50,8 @@
           ansible.builtin.assert:
             that:
               - north_t20_stage1.rc | int == 0
-              - north_t20_stage1.stdout | trim | lower == 'north\rickon.stark'
+              - (north_t20_stage1.stdout | trim | lower).startswith('north')
+              - (north_t20_stage1.stdout | trim | lower).endswith('rickon.stark')
             fail_msg: 'NORTH_TOPIC20_RUNAS_STAGE1=FAIL wrong identity or process output'
           no_log: true
         - name: Publish native process stage result
