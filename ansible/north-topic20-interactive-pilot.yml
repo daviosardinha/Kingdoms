@@ -180,7 +180,7 @@
           $rickon=([Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([Security.Principal.SecurityIdentifier]).Value
           # Local SYSTEM/Admins retain management rights. Rickon gets read-only metadata.
           $locked='D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x00120089;;;'+$rickon+')'
-          $task.SetSecurityDescriptor($locked,0)
+          $task.SetSecurityDescriptor($locked,0x10)
           $got=[Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(4))
           if (-not $got.DiscretionaryAcl -or $got.DiscretionaryAcl.Count -ne 3) {
               throw 'TASK_DACL=FAIL unexpected number of access rules; task stays disabled'
