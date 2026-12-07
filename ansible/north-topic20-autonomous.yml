@@ -80,7 +80,7 @@
               $task.Principal.LogonType=5
               $task.Principal.RunLevel=1
               $task.Settings.Compatibility=4
-              $task.Settings.Enabled=$true
+              $task.Settings.Enabled=$false
               $task.Settings.Hidden=$false
               $task.Settings.AllowDemandStart=$false
               $task.Settings.DisallowStartIfOnBatteries=$false
@@ -102,6 +102,8 @@
               $registered=$folder.GetTask($name)
               # Do not let Task Scheduler introduce a second principal ACE.
               $registered.SetSecurityDescriptor($sd,0x10)
+              # Leave newly registered task DISABLED until the complete DACL
+              # and execution contract below has passed.
               $Ansible.Changed=$true
           }
           $definition=$registered.Definition
@@ -150,6 +152,15 @@
           }
           if (-not ($sys -and $admins -and $users)) {
               throw 'NORTH_TOPIC20_AUTO=BLOCKED_DACL_MISSING_REQUIRED_RIGHTS'
+          }
+          if (($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -eq 0) {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_INHERITABLE_DACL'
+          }
+          # Only enable after all checks; a DACL failure must leave a new
+          # scheduled task disabled, never running in the background.
+          if ($operation -eq 'apply' -and -not $registered.Enabled) {
+              $registered.Enabled=$true
+              $Ansible.Changed=$true
           }
           if ($operation -eq 'pause' -and $registered.Enabled) {
               $registered.Enabled=$false
