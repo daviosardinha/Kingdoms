@@ -1,0 +1,179 @@
+---
+# NORTH WS01 only: persistent Windows-owned service maintenance for Topic 20.
+# The separate Topic20 fixture and protected launcher must already exist.
+# Students may read task metadata, but cannot start, change or remove this task.
+- name: NORTH Topic20 automatic recovery maintenance
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_t20_auto_action: validate
+    north_t20_auto_confirm: false
+  tasks:
+    - name: Validate exact maintenance operation and opt-in
+      ansible.builtin.assert:
+        that:
+          - north_t20_auto_action in ['apply', 'validate', 'pause', 'resume', 'remove']
+          - north_t20_auto_action == 'validate' or (north_t20_auto_confirm | bool)
+
+    - name: Manage only NORTH WS01 owned recurring recovery trigger
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $operation='{{ north_t20_auto_action }}'
+          $machine=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $machine.PartOfDomain -or
+              $machine.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_WRONG_GUEST'
+          }
+          $root='C:\ProgramData\KingdomMetrics'
+          $script=Join-Path $root 'Tasks\maint.cmd'
+          $helper=Join-Path $root 'Bin\KingdomMetricsSessionShell.exe'
+          $service=Get-CimInstance Win32_Service -Filter "Name='KingdomMetricsSvc'" -ErrorAction Stop
+          $owner=Get-Content -LiteralPath (Join-Path $root 'topic20-owner.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+          $howner=Get-Content -LiteralPath (Join-Path $root 'interactive-owner.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $service -or $service.StartName -ne 'LocalSystem' -or
+              $service.PathName.Trim('"') -ine (Join-Path $root 'Bin\KingdomMetricsSvc.exe') -or
+              $owner.schema -ne 1 -or $owner.service -cne 'KingdomMetricsSvc' -or
+              $howner.schema -ne 1 -or $howner.file -ine $helper -or
+              -not (Test-Path -LiteralPath $helper -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $script -PathType Leaf)) {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_FIXTURE_OR_LAUNCHER_DRIFT'
+          }
+          $serviceRecovery=(& sc.exe qfailure KingdomMetricsSvc 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $serviceRecovery -notmatch 'RUN PROCESS' -or
+              $serviceRecovery -notlike '*C:\ProgramData\KingdomMetrics\Tasks\maint.cmd*') {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_SCM_RECOVERY_CHANGED'
+          }
+          foreach ($item in @($script,$helper)) {
+              if ((Get-Item -LiteralPath $item -Force -ErrorAction Stop).Attributes -band
+                   [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected reparse point' }
+          }
+          # Never register a new maintenance schedule over a pilot whose service
+          # start is already armed. The two paths must remain independent.
+          if ($operation -eq 'apply' -and
+              (Get-ScheduledTask -TaskName 'Workstation Metrics Interactive Refresh' -ErrorAction SilentlyContinue)) {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_ONE_TIME_PILOT_ARMED'
+          }
+
+          $name='Workstation Metrics Automatic Recovery'
+          $exe='C:\Windows\System32\sc.exe'
+          $args='start KingdomMetricsSvc'
+          $scheduler=New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          $folder=$scheduler.GetFolder('\')
+          $registered=$null
+          try { $registered=$folder.GetTask($name) } catch { $registered=$null }
+          if ($null -eq $registered -and $operation -ne 'apply') {
+              throw 'NORTH_TOPIC20_AUTO=NOT_INSTALLED'
+          }
+          if ($null -eq $registered) {
+              $lines=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+              if ($lines.Count -ne 2 -or $lines[0] -cne '@echo off' -or
+                  $lines[1] -cne 'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt') {
+                  throw 'NORTH_TOPIC20_AUTO=BLOCKED_UNCLEAN_SCRIPT_BASELINE'
+              }
+              $task=$scheduler.NewTask(0)
+              $task.RegistrationInfo.Description='Periodic workstation metrics service health check'
+              $task.RegistrationInfo.Author='NORTH Workstation Maintenance'
+              $task.Principal.UserId='SYSTEM'
+              $task.Principal.LogonType=5
+              $task.Principal.RunLevel=1
+              $task.Settings.Compatibility=4
+              $task.Settings.Enabled=$true
+              $task.Settings.Hidden=$false
+              $task.Settings.AllowDemandStart=$false
+              $task.Settings.DisallowStartIfOnBatteries=$false
+              $task.Settings.StopIfGoingOnBatteries=$false
+              $task.Settings.StartWhenAvailable=$true
+              $task.Settings.MultipleInstances=2
+              $trigger=$task.Triggers.Create(2)
+              $trigger.StartBoundary='2026-01-01T00:00:00'
+              $trigger.DaysInterval=1
+              $trigger.Repetition.Interval='PT2M'
+              $trigger.Repetition.Duration='P1D'
+              $trigger.Repetition.StopAtDurationEnd=$false
+              $action=$task.Actions.Create(0)
+              $action.Path=$exe
+              $action.Arguments=$args
+              $sd='D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GR;;;BU)'
+              # No create/update on existing task. Collisions are rejected below.
+              $folder.RegisterTaskDefinition($name,$task,2,'SYSTEM',$null,5,$sd) | Out-Null
+              $registered=$folder.GetTask($name)
+              # Do not let Task Scheduler introduce a second principal ACE.
+              $registered.SetSecurityDescriptor($sd,0x10)
+              $Ansible.Changed=$true
+          }
+          $definition=$registered.Definition
+          $action=$definition.Actions.Item(1)
+          $trigger=$definition.Triggers.Item(1)
+          $p=$definition.Principal
+          $cfg=$definition.Settings
+          if ($definition.Actions.Count -ne 1 -or $definition.Triggers.Count -ne 1 -or
+              $action.Path -ine $exe -or $action.Arguments -cne $args -or
+              $trigger.Type -ne 2 -or $trigger.DaysInterval -ne 1 -or
+              $trigger.Repetition.Interval -ne 'PT2M' -or
+              $trigger.Repetition.Duration -ne 'P1D' -or
+              $p.UserId -notin @('SYSTEM','NT AUTHORITY\SYSTEM','S-1-5-18') -or
+              $p.LogonType -ne 5 -or $p.RunLevel -ne 1 -or
+              $cfg.Hidden -or $cfg.AllowDemandStart -or
+              $cfg.MultipleInstances -ne 2) {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_TASK_CONTRACT_DRIFT'
+          }
+          $raw=[Security.AccessControl.RawSecurityDescriptor]::new(
+              $registered.GetSecurityDescriptor(4))
+          if (-not $raw.DiscretionaryAcl) { throw 'NORTH_TOPIC20_AUTO=BLOCKED_MISSING_DACL' }
+          $sys=$false; $admins=$false; $users=$false
+          foreach ($ace in $raw.DiscretionaryAcl) {
+              if ($ace.AceType -ne [Security.AccessControl.AceType]::AccessAllowed -or
+                  ($ace.AceFlags -band [Security.AccessControl.AceFlags]::Inherited)) {
+                  throw 'NORTH_TOPIC20_AUTO=BLOCKED_UNEXPECTED_ACE'
+              }
+              $sid=$ace.SecurityIdentifier.Value
+              $mask=([long]$ace.AccessMask -band [long]4294967295)
+              if ($sid -in @('S-1-5-18','S-1-5-32-544')) {
+                  if (($mask -band 0x001F01FF) -eq 0x001F01FF -or
+                      ($mask -band 0x10000000) -ne 0) {
+                      if ($sid -eq 'S-1-5-18') { $sys=$true }
+                      else { $admins=$true }
+                  }
+              } elseif ($sid -eq 'S-1-5-32-545') {
+                  $safe=[long]0x80120089
+                  if (($mask -band (-bnot $safe)) -ne 0 -or
+                      ($mask -band ([long]0x80000001)) -eq 0) {
+                      throw 'NORTH_TOPIC20_AUTO=BLOCKED_LEARNER_TASK_RIGHTS'
+                  }
+                  $users=$true
+              } else {
+                  throw 'NORTH_TOPIC20_AUTO=BLOCKED_UNKNOWN_TRUSTEE'
+              }
+          }
+          if (-not ($sys -and $admins -and $users)) {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_DACL_MISSING_REQUIRED_RIGHTS'
+          }
+          if ($operation -eq 'pause' -and $registered.Enabled) {
+              $registered.Enabled=$false
+              $Ansible.Changed=$true
+          }
+          if ($operation -eq 'resume' -and -not $registered.Enabled) {
+              $registered.Enabled=$true
+              $Ansible.Changed=$true
+          }
+          if ($operation -eq 'remove') {
+              # No blind deletion: match exact task metadata and allowed ACLs first.
+              $folder.DeleteTask($name,0)
+              $Ansible.Changed=$true
+              Write-Output 'NORTH_TOPIC20_AUTO_REMOVED=PASS'
+              return
+          }
+          if ($operation -in @('apply','resume','validate') -and -not $registered.Enabled) {
+              throw 'NORTH_TOPIC20_AUTO=BLOCKED_DISABLED'
+          }
+          Write-Output 'NORTH_TOPIC20_AUTO_TASK_ACL=PASS'
+          Write-Output ('NORTH_TOPIC20_AUTO_TASK_STATE={0}' -f $(if ($registered.Enabled) {'ENABLED'} else {'DISABLED'}))
+          Write-Output 'NORTH_TOPIC20_AUTO_INTERVAL=PT2M'
+          Write-Output 'NORTH_TOPIC20_AUTO_READY=PASS'
+      register: north_topic20_auto_result
+    - name: Report exact NORTH Topic20 autonomous readiness
+      ansible.builtin.debug:
+        var: north_topic20_auto_result.output
