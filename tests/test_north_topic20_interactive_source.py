@@ -6,7 +6,7 @@ CS = (ROOT / "assets/north-topic20/KingdomMetricsSessionShell.cs").read_text()
 PLAYBOOK = (ROOT / "ansible/north-topic20-interactive-pilot.yml").read_text()
 RUNNER = (ROOT / "scripts/run-north-topic20-interactive-pilot.sh").read_text()
 FULL = (ROOT / "scripts/validate-north-topic20-interactive-full.sh").read_text()
-LEARNER = (ROOT / "ansible/north-topic20-interactive-learner-write.yml").read_text()
+LEARNER = (ROOT / "ansible/north-topic20-rickon-session-write.yml").read_text()
 
 class InteractiveSourceContracts(unittest.TestCase):
     def test_exact_system_identity_required(self):
@@ -56,12 +56,14 @@ class InteractiveSourceContracts(unittest.TestCase):
         self.assertIn('outcome=ABORTED_NO_SHELL_PROOF', PLAYBOOK)
         self.assertIn('Untracked SYSTEM console possible; refuse blind restore', PLAYBOOK)
     def test_kali_only_rickon_write_provenance(self):
-        self.assertIn("become_method: runas", LEARNER)
-        self.assertIn("become_user: 'NORTH\\rickon.stark'", LEARNER)
-        self.assertIn('NORTH_RICKON_PASSWORD', LEARNER)
-        self.assertIn('S-1-16-8192', LEARNER)
+        self.assertIn("-LogonType Interactive -RunLevel Limited", LEARNER)
+        self.assertIn("NORTH\\rickon.stark", LEARNER)
+        self.assertIn("$label -ne 'S-1-16-8192'", LEARNER)
+        self.assertIn('Add-Content -LiteralPath $script -Value $third', LEARNER)
         self.assertIn('NORTH_TOPIC20_RICKON_WRITE=PASS', LEARNER)
-        self.assertIn('no_log: true', LEARNER)
+        self.assertIn('Unregister-ScheduledTask', LEARNER)
+        self.assertNotIn('become_method: runas', LEARNER)
+        self.assertNotIn('NORTH_RICKON_PASSWORD', LEARNER)
     def test_system_sid_and_exact_rdp_session(self):
         self.assertIn('GetOwnerSid', PLAYBOOK)
         self.assertIn("$sid.Sid -cne 'S-1-5-18'", PLAYBOOK)
@@ -77,8 +79,9 @@ class InteractiveSourceContracts(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn('NORTH_TOPIC20_FULL_ACCEPTANCE=PASS', FULL)
         self.assertIn("--confirm-transient-right", FULL)
-        self.assertIn("read -r -s -p", FULL)
-        self.assertIn("unset NORTH_RICKON_PASSWORD", FULL)
+        self.assertIn('north-topic20-rickon-session-write.yml', FULL)
+        self.assertIn('NORTH_TOPIC20_RICKON_SESSION_MEDIUM=PASS', FULL)
+        self.assertNotIn('NORTH_RICKON_PASSWORD', FULL)
         self.assertIn('Do not blindly retry', FULL)
         self.assertIn('NORTH_TOPIC20_INTERACTIVE_SYSTEM_CMD=PASS', FULL)
     def test_restoration_of_scm_baseline_evidence(self):
