@@ -1,9 +1,12 @@
 ---
 # GOAD Kingdoms clean-install Windows LPE seeding stage.
 #
-# All current catalog members are promoted/Implemented. A normal GOAD install
-# therefore seeds the validated full-lpe profile without candidate opt-in and
-# deliberately leaves WS01 in the APPLIED / VULNERABLE training state.
+# GOAD/KINGDOMS retains its historically validated full-lpe profile.
+# NORTH has a different course contract. Its 20 lessons contain 18 of the
+# implemented LPE catalog members, Topic 19 IFEO, and Topic 20 recovery
+# hijacking, which is installed in its own NORTH-scoped stages below.
+# Until Topic 19 is qualified from a fresh install it remains an explicit
+# candidate and is never silently promoted to the shared GOAD profile.
 
 - name: Seed the GOAD Kingdoms WS01 Windows LPE training profile
   hosts: ws01
@@ -13,6 +16,19 @@
       vars:
         windows_lpe_action: apply
         windows_lpe_profile: full-lpe
+  when: domain_name != 'NORTH'
+
+- name: Seed the exact NORTH Climb the Keep topics 01 through 19
+  hosts: ws01
+  gather_facts: false
+  roles:
+    - role: windows_lpe
+      vars:
+        windows_lpe_action: apply
+        windows_lpe_profile: none
+        windows_lpe_techniques: "{{ windows_lpe_catalog | difference(['seimpersonate_privilege']) | list }}"
+        windows_lpe_allow_candidate: true
+  when: domain_name == 'NORTH'
 
 # NORTH only. Keep the GOAD catalog and full-lpe profile unchanged.
 # Reapplying this playbook is safe only when the exact original fixture exists.
