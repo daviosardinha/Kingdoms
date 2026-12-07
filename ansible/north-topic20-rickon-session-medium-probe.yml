@@ -77,7 +77,27 @@
               $triggers=@($task.Triggers | Where-Object { $null -ne $_ })
               # Compare SID, not the presentation of a domain-qualified username.
               try {
-                  $actualSid=if ($principalId -match '^S-1-[0-9-]+
+                  if ($principalId -like 'S-1-*') {
+                      $actualSid=$principalId
+                  } else {
+                      $actualSid=([Security.Principal.NTAccount]::new($principalId)).Translate([Security.Principal.SecurityIdentifier]).Value
+                  }
+              } catch {
+                  throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_PRINCIPAL_CANNOT_RESOLVE'
+              }
+              if ($actualSid -cne $sid) {
+                  throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_PRINCIPAL_SID_MISMATCH'
+              }
+              if ($logon -notin @('Interactive','InteractiveToken','3')) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_LOGON_TYPE actual={0}' -f $logon)
+              }
+              if ($level -notin @('Limited','LeastPrivilege','0')) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_RUN_LEVEL actual={0}' -f $level)
+              }
+              if ($triggers.Count -ne 0) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_TRIGGERS actual={0}' -f $triggers.Count)
+              }
+              Write-Output 'NORTH_TOPIC20_MEDIUM_PROBE_TASK_METADATA=PASS'
               Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
               for ($i=0;$i -lt 30;$i++) {
                   if (Test-Path -LiteralPath $proof -PathType Leaf) { break }
