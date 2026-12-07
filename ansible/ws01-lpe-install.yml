@@ -13,3 +13,90 @@
       vars:
         windows_lpe_action: apply
         windows_lpe_profile: full-lpe
+
+# NORTH only. Keep the GOAD catalog and full-lpe profile unchanged.
+# Reapplying this playbook is safe only when the exact original fixture exists.
+- name: Inspect NORTH Topic20 installed ownership before any mutation
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Distinguish clean install from exact existing owned recovery fixture
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Wrong NORTH target' }
+          $root='C:\ProgramData\KingdomMetrics'
+          $svc=Get-CimInstance Win32_Service -Filter "Name='KingdomMetricsSvc'" -ErrorAction Stop
+          $helper=Join-Path $root 'Bin\KingdomMetricsSessionShell.exe'
+          $marker=Join-Path $root 'interactive-owner.json'
+          $owned=Join-Path $root 'topic20-owner.json'
+          if (-not (Test-Path -LiteralPath $root) -and -not $svc -and
+              -not (Test-Path -LiteralPath $helper) -and
+              -not (Test-Path -LiteralPath $marker)) {
+              Write-Output 'NORTH_TOPIC20_BOOTSTRAP_FIXTURE=ABSENT'
+              Write-Output 'NORTH_TOPIC20_BOOTSTRAP_HELPER=ABSENT'
+              return
+          }
+          if (-not $svc -or -not (Test-Path -LiteralPath $owned -PathType Leaf)) {
+              throw 'Partial/colliding Topic20 fixture, refusing install'
+          }
+          $identity=Get-Content -LiteralPath $owned -Raw | ConvertFrom-Json
+          if ($identity.schema -ne 1 -or $identity.service -cne 'KingdomMetricsSvc' -or
+              $identity.binary -ine (Join-Path $root 'Bin\KingdomMetricsSvc.exe')) {
+              throw 'Unknown Topic20 service ownership'
+          }
+          Write-Output 'NORTH_TOPIC20_BOOTSTRAP_FIXTURE=PRESENT'
+          if ((Test-Path -LiteralPath $helper) -and (Test-Path -LiteralPath $marker)) {
+              $h=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+              if ($h.schema -ne 1 -or $h.file -ine $helper) {
+                  throw 'Unknown interactive helper ownership'
+              }
+              Write-Output 'NORTH_TOPIC20_BOOTSTRAP_HELPER=PRESENT'
+          } elseif (-not (Test-Path -LiteralPath $helper) -and
+                    -not (Test-Path -LiteralPath $marker)) {
+              Write-Output 'NORTH_TOPIC20_BOOTSTRAP_HELPER=ABSENT'
+          } else {
+              throw 'Partial/colliding interactive helper'
+          }
+      register: north_t20_install_inventory
+      when: domain_name == 'NORTH'
+    - name: Resolve NORTH-only Topic20 fixture and helper installation state
+      ansible.builtin.set_fact:
+        north_t20_stage_needed: "{{ 'NORTH_TOPIC20_BOOTSTRAP_FIXTURE=ABSENT' in north_t20_install_inventory.output }}"
+        north_t20_helper_needed: "{{ 'NORTH_TOPIC20_BOOTSTRAP_HELPER=ABSENT' in north_t20_install_inventory.output }}"
+      when: domain_name == 'NORTH'
+
+- import_playbook: north-topic20-recovery-pilot.yml
+  vars:
+    north_topic20_action: stage
+    north_topic20_allow_changes: true
+  when:
+    - domain_name == 'NORTH'
+    - hostvars['ws01']['north_t20_stage_needed'] | default(false) | bool
+
+- import_playbook: north-topic20-recovery-pilot.yml
+  vars:
+    north_topic20_action: validate
+  when: domain_name == 'NORTH'
+
+- import_playbook: north-topic20-interactive-pilot.yml
+  vars:
+    north_t20_interactive_action: install
+    north_t20_interactive_execute: true
+  when:
+    - domain_name == 'NORTH'
+    - hostvars['ws01']['north_t20_helper_needed'] | default(false) | bool
+
+- import_playbook: north-topic20-interactive-pilot.yml
+  vars:
+    north_t20_interactive_action: validate
+  when: domain_name == 'NORTH'
+
+- import_playbook: north-topic20-autonomous.yml
+  vars:
+    north_t20_auto_action: apply
+    north_t20_auto_confirm: true
+  when: domain_name == 'NORTH'
