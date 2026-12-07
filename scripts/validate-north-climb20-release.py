@@ -149,8 +149,15 @@ def validate_reset_receipt(previous, instance, evidence_root):
             reset[0].get("rc") == 0 and reset[0].get("log") == "lpe-reset.log",
             "Previous reset was not an Ansible-successful marker-only failure")
     expected_wrong_markers = {"WINDOWS_LPE_" + topic.upper() + "=RESET" for topic in TOPICS}
-    require(set(reset[0].get("missing", [])) == expected_wrong_markers,
-            "Previous reset failed for reasons beyond the known missing-marker defect")
+    reported_missing = reset[0].get("missing", [])
+    require(isinstance(reported_missing, list) and reported_missing,
+            "Previous reset has no missing-marker evidence")
+    unexpected_missing = set(reported_missing) - expected_wrong_markers
+    require(not unexpected_missing,
+            "Previous reset has unexpected failure evidence: " + ", ".join(sorted(unexpected_missing)))
+    # Ansible can expose RESET for a subset of tasks. Only the absent RESET markers
+    # were the validation bug. The real acceptance contract is rc=0, zero failed/
+    # unreachable hosts, and a CLEAN marker for *each* of the 19 owned fixtures.
     require(not any(s.get("stage") in ("lpe-clean", "lpe-apply", "lpe-vulnerable-after")
                     for s in stages), "Previous run continued past reset; refusing ambiguous resume")
     output = logfile.read_text(encoding="utf-8", errors="replace")
