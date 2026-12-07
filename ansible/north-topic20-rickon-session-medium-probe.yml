@@ -62,7 +62,7 @@
               $created=$true
               $task=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
               if ($task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
-                  $task.Principal.UserId -ine 'NORTH\rickon.stark' -or @($task.Triggers).Count -ne 0) {
+                  $task.Principal.UserId -ine 'NORTH\rickon.stark' -or @($task.Triggers | Where-Object { $null -ne $_ }).Count -ne 0) {
                   throw 'Unexpected scheduled task principal, runlevel or triggers'
               }
               Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
