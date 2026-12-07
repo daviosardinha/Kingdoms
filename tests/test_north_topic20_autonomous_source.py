@@ -15,6 +15,7 @@ SOURCE = (ROOT / "assets/north-topic20/KingdomMetricsSessionShell.cs").read_text
 PILOT = (ROOT / "scripts/validate-north-topic20-interactive-full.sh").read_text(encoding="utf-8")
 AUTONOMOUS_RUNNER = (ROOT / "scripts/validate-north-topic20-autonomous.sh").read_text(encoding="utf-8")
 READONLY = (ROOT / "ansible/north-topic20-autonomous-readonly.yml").read_text(encoding="utf-8")
+UPGRADE = (ROOT / "scripts/upgrade-north-topic20-replay-helper.sh").read_text(encoding="utf-8")
 MANIFEST = (ROOT / "playbooks.yml").read_text(encoding="utf-8")
 
 
@@ -162,6 +163,20 @@ class Topic20AutonomousSource(unittest.TestCase):
                         SOURCE.index("File.Delete(Proof);"))
         self.assertLess(SOURCE.index("gateAcquired = gate.WaitOne(0, false)"),
                         SOURCE.index("RetireExitedShellProof();"))
+
+    def test_replay_upgrade_requires_clean_owned_baseline(self):
+        self.assertIn("NORTH_TOPIC20_STATE_SCRIPT=THREE_LINE_EXACT", UPGRADE)
+        self.assertIn("NORTH_TOPIC20_STATE_SHELL_PROOF=True", UPGRADE)
+        self.assertIn("NORTH_TOPIC20_AUTO_TASK_STATE=ENABLED", UPGRADE)
+        self.assertIn("NORTH_TOPIC20_STATE_SCRIPT=ORIGINAL_TWO_LINE", UPGRADE)
+        self.assertIn("NORTH_TOPIC20_STATE_SHELL_PROOF=False", UPGRADE)
+        self.assertIn("NORTH_TOPIC20_REPLAY_READY=PASS", UPGRADE)
+        self.assertLess(UPGRADE.index("run auto-pause"), UPGRADE.index("run old-shell-restore"))
+        self.assertLess(UPGRADE.index("run old-shell-restore"), UPGRADE.index("run old-helper-remove"))
+        self.assertLess(UPGRADE.index("run old-helper-remove"), UPGRADE.index("run new-helper-install"))
+        self.assertLess(UPGRADE.index("run new-helper-install"), UPGRADE.index("run auto-resume"))
+        self.assertNotIn("pilot arm", UPGRADE)
+        self.assertNotIn("pilot disarm", UPGRADE)
 
     def test_existing_manual_pilot_is_separate(self):
         self.assertIn("north-topic20-rickon-session-write.yml", PILOT)
