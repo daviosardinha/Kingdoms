@@ -1,0 +1,77 @@
+---
+# Read-only diagnostic for the disabled Topic20 trigger after task ACL gate failure.
+# Does not arm, start, disarm, restore or edit anything on the guest.
+- name: NORTH Topic20 read-only recovery state and disabled trigger ACL snapshot
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Inspect exact task security descriptor and recovery state without mutation
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $m = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Wrong target' }
+          Write-Output 'NORTH_TOPIC20_STATE_TARGET=PASS'
+          $script = 'C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $lines = @(Get-Content -LiteralPath $script -ErrorAction Stop)
+          $expected = @(
+              '@echo off',
+              'whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt',
+              '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive'
+          )
+          if ($lines.Count -eq 3 -and $lines[0] -ceq $expected[0] -and
+              $lines[1] -ceq $expected[1] -and $lines[2] -ceq $expected[2]) {
+              Write-Output 'NORTH_TOPIC20_STATE_SCRIPT=THREE_LINE_EXACT'
+          } elseif ($lines.Count -eq 2 -and $lines[0] -ceq $expected[0] -and
+                    $lines[1] -ceq $expected[1]) {
+              Write-Output 'NORTH_TOPIC20_STATE_SCRIPT=ORIGINAL_TWO_LINE'
+          } else {
+              Write-Output 'NORTH_TOPIC20_STATE_SCRIPT=DRIFTED'
+          }
+          $svc = Get-CimInstance Win32_Service -Filter "Name='KingdomMetricsSvc'" -ErrorAction Stop
+          Write-Output ('NORTH_TOPIC20_STATE_SERVICE={0} LOGON={1}' -f $svc.State,$svc.StartName)
+          $taskName = 'Workstation Metrics Interactive Refresh'
+          $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue
+          if ($null -eq $task) {
+              Write-Output 'NORTH_TOPIC20_STATE_TRIGGER=ABSENT'
+          } else {
+              Write-Output ('NORTH_TOPIC20_STATE_TRIGGER={0}' -f $task.State)
+              Write-Output ('NORTH_TOPIC20_STATE_TASK_USER={0} LOGON={1} RUNLEVEL={2}' -f
+                  $task.Principal.UserId,$task.Principal.LogonType,$task.Principal.RunLevel)
+              Write-Output ('NORTH_TOPIC20_STATE_TASK_ACTIONS={0}' -f @($task.Actions).Count)
+              foreach ($action in $task.Actions) {
+                  Write-Output ('NORTH_TOPIC20_STATE_TASK_ACTION execute={0} args={1}' -f
+                      $action.Execute,$action.Arguments)
+              }
+              try {
+                  $sched = New-Object -ComObject Schedule.Service
+                  $sched.Connect()
+                  $registered = $sched.GetFolder('\').GetTask($taskName)
+                  $sddl = $registered.GetSecurityDescriptor(4)
+                  $sd = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+                  $protected = (($sd.ControlFlags -band
+                      [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -ne 0)
+                  Write-Output ('NORTH_TOPIC20_TASK_DACL_PROTECTED={0}' -f $protected)
+                  $aces = @($sd.DiscretionaryAcl | Where-Object { $null -ne $_ })
+                  Write-Output ('NORTH_TOPIC20_TASK_DACL_COUNT={0}' -f $aces.Count)
+                  foreach ($ace in $aces) {
+                      Write-Output ('NORTH_TOPIC20_TASK_DACL_ACE type={0} sid={1} mask=0x{2:X8} flags={3}' -f
+                          $ace.AceType,$ace.SecurityIdentifier.Value,$ace.AccessMask,$ace.AceFlags)
+                  }
+                  Write-Output 'NORTH_TOPIC20_TASK_DACL_READBACK=PASS'
+              } catch {
+                  Write-Output ('NORTH_TOPIC20_TASK_DACL_READBACK=FAIL exception={0}' -f
+                      $_.Exception.GetType().Name)
+              }
+          }
+          $shellProof='C:\ProgramData\KingdomMetrics\Evidence\interactive-shell.json'
+          Write-Output ('NORTH_TOPIC20_STATE_SHELL_PROOF={0}' -f (Test-Path -LiteralPath $shellProof -PathType Leaf))
+          $recoveryProof='C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          Write-Output ('NORTH_TOPIC20_STATE_RECOVERY_PROOF={0}' -f (Test-Path -LiteralPath $recoveryProof -PathType Leaf))
+          Write-Output 'NORTH_TOPIC20_STATE_INSPECTION=PASS'
+      register: north_topic20_state
+    - name: Display read-only state details on Kali
+      ansible.builtin.debug:
+        var: north_topic20_state.output
