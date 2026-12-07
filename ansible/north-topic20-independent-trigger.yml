@@ -365,4 +365,3 @@
       when:
         - north_topic20_restore_result is defined
         - north_topic20_restore_result.output is defined
-
