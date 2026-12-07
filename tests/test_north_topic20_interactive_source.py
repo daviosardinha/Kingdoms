@@ -57,6 +57,27 @@ class InteractiveSourceContracts(unittest.TestCase):
         self.assertIn("Disable-ScheduledTask -TaskName '{{ t20_trigger }}'", PLAYBOOK)
         self.assertIn('outcome=ABORTED_NO_SHELL_PROOF', PLAYBOOK)
         self.assertIn('Untracked SYSTEM console possible; refuse blind restore', PLAYBOOK)
+    def test_scoped_restoration_of_previously_closed_system_shell(self):
+        # A learner might close the verified SYSTEM CMD before cleanup runs.
+        # The proof remains, but there is no longer a matching Win32_Process.
+        restore = PLAYBOOK.split(
+            "    - name: Close only the proven pilot console and restore original maint.cmd", 1
+        )[1].split("    - name: Display restore evidence", 1)[0]
+        self.assertIn("$exited=$null -eq $p", restore)
+        self.assertIn("if ($exited) {", restore)
+        self.assertIn("another marked CMD exists; refuse restoration", restore)
+        self.assertIn("PID reused or process changed; do not kill", restore)
+        self.assertIn("$sid.Sid -cne 'S-1-5-18'", restore)
+        self.assertIn("if (-not $exited) {\n            Stop-Process -Id $p.ProcessId", restore)
+        self.assertIn("outcome=VERIFIED_SHELL_ALREADY_EXITED", restore)
+        self.assertIn("outcome=VERIFIED_SHELL_TERMINATED", restore)
+        self.assertIn("Interactive shell proof malformed; refuse restoration", restore)
+        self.assertIn("outcome=ABORTED_NO_SHELL_PROOF", restore)
+        self.assertLess(restore.index("$exited=$null -eq $p"),
+                        restore.index("$o=Invoke-CimMethod -InputObject $p"))
+        self.assertLess(restore.index("if ($exited) {"),
+                        restore.index("Stop-Process -Id $p.ProcessId"))
+
     def test_kali_only_rickon_write_provenance(self):
         self.assertIn("-LogonType Interactive -RunLevel Limited", LEARNER)
         self.assertIn("NORTH\\rickon.stark", LEARNER)
