@@ -1,0 +1,61 @@
+---
+# Read-only inspection after a failed autonomous scheduled-task creation.
+# No enable, disable, registration, service start, script edit or removal.
+- name: NORTH Topic20 automatic maintenance read-only task inspection
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Report existing autonomous trigger and ACL without mutation
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed=$false
+          $ErrorActionPreference='Stop'
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') {
+              throw 'NORTH_TOPIC20_AUTO_SNAPSHOT=WRONG_TARGET'
+          }
+          $name='Workstation Metrics Automatic Recovery'
+          $task=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+          if ($null -eq $task) {
+              Write-Output 'NORTH_TOPIC20_AUTO_SNAPSHOT_TASK=ABSENT'
+              Write-Output 'NORTH_TOPIC20_AUTO_SNAPSHOT=PASS'
+              return
+          }
+          Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_TASK={0}' -f $task.State)
+          Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_PRINCIPAL={0}' -f $task.Principal.UserId)
+          Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_LOGON={0} RUNLEVEL={1}' -f
+              $task.Principal.LogonType,$task.Principal.RunLevel)
+          Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_ACTION_COUNT={0}' -f @($task.Actions).Count)
+          foreach ($action in $task.Actions) {
+              Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_ACTION={0} ARGS={1}' -f
+                  $action.Execute,$action.Arguments)
+          }
+          foreach ($trigger in $task.Triggers) {
+              Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_TRIGGER={0} INTERVAL={1} DURATION={2}' -f
+                  $trigger.CimClass.CimClassName,$trigger.Repetition.Interval,$trigger.Repetition.Duration)
+          }
+          $scheduler=New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          $registered=$scheduler.GetFolder('\').GetTask($name)
+          $raw=[Security.AccessControl.RawSecurityDescriptor]::new(
+              $registered.GetSecurityDescriptor(4))
+          $protected=(([int]$raw.ControlFlags -band 4096) -ne 0)
+          Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_DACL_PROTECTED={0}' -f $protected)
+          Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_ACE_COUNT={0}' -f $raw.DiscretionaryAcl.Count)
+          foreach ($ace in $raw.DiscretionaryAcl) {
+              if ($ace -is [Security.AccessControl.KnownAce]) {
+                  $sid=$ace.SecurityIdentifier.Value
+                  $mask='0x{0:X8}' -f ([long]$ace.AccessMask -band [long]4294967295)
+              } else {
+                  $sid='NON_KNOWN_ACE'
+                  $mask='N/A'
+              }
+              Write-Output ('NORTH_TOPIC20_AUTO_SNAPSHOT_ACE type={0} sid={1} mask={2} inherited={3} flags={4}' -f
+                  $ace.AceType.ToString(),$sid,$mask,$ace.IsInherited,$ace.AceFlags.ToString())
+          }
+          Write-Output 'NORTH_TOPIC20_AUTO_SNAPSHOT=PASS'
+      register: north_topic20_auto_snapshot
+    - name: Publish read-only autonomous state evidence on Kali
+      ansible.builtin.debug:
+        var: north_topic20_auto_snapshot.output
