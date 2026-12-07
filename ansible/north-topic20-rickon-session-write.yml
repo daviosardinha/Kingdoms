@@ -1,0 +1,180 @@
+---
+# Explicit Kali-controlled Rickon Medium-session write validation for NORTH Topic 20.
+# Uses an existing logged-on standard-user token and no password or administrative write.
+# Bounded to exact original maint.cmd and no pre-existing independent trigger.
+- name: NORTH Topic20 Rickon Medium-integrity script write qualification
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Use Rickon's existing limited RDP token to append the exact recovery launcher
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference='Stop'
+          $Ansible.Changed=$false
+          $m=Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+          if ($env:COMPUTERNAME -ine 'WS01' -or -not $m.PartOfDomain -or
+              $m.Domain -ine 'north.sevenkingdoms.local') { throw 'Incorrect workstation' }
+          $original=@('@echo off','whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt')
+          $script='C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $lines=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($lines.Count -ne 2 -or $lines[0] -cne $original[0] -or
+              $lines[1] -cne $original[1]) { throw 'Recovery script is not restored' }
+          if (Get-ScheduledTask -TaskName 'Workstation Metrics Interactive Refresh' -ErrorAction SilentlyContinue) {
+              throw 'SYSTEM recovery trigger is already armed'
+          }
+          $sessions=(& quser.exe 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'RDP enumeration failed' }
+          $active=[regex]::Matches($sessions,'(?mi)^\s*>?rickon\.stark\s+rdp-tcp\S*\s+(\d+)\s+Active(?:\s|$)')
+          if ($active.Count -ne 1) { throw 'Expected exactly one active Rickon RDP session' }
+          $session=[int]$active[0].Groups[1].Value
+          $sid=([Security.Principal.NTAccount]::new('NORTH\rickon.stark')).Translate([Security.Principal.SecurityIdentifier]).Value
+          $profiles=@(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction Stop)
+          if ($profiles.Count -ne 1 -or -not $profiles[0].Loaded) { throw 'Rickon profile is not loaded' }
+          $dir=Join-Path $profiles[0].LocalPath 'AppData\Local\Temp'
+          if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw 'Rickon Temp folder absent' }
+          if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+              throw 'Temp directory reparse point refused'
+          }
+          # A previous failed run must leave no task or proof behind.
+          $leftoverTasks=@(Get-ScheduledTask -TaskName 'Kingdoms T20 Rickon Learner Write *' -ErrorAction SilentlyContinue)
+          if ($leftoverTasks.Count -ne 0) {
+              throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL stale learner-write task detected; review before rerun'
+          }
+          $leftoverProofs=@(Get-ChildItem -LiteralPath $dir -Filter 'kingdoms-t20-learner-write-*.txt' -File -ErrorAction Stop)
+          if ($leftoverProofs.Count -ne 0) {
+              throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL stale token-probe evidence detected; review before rerun'
+          }
+          $id=[Guid]::NewGuid().ToString('N')
+          $name="Kingdoms T20 Rickon Token Probe $id"
+          $proof=Join-Path $dir "kingdoms-t20-token-probe-$id.txt"
+          $created=$false
+          $passed=$false
+          $cleanupOk=$false
+          try {
+              $body=@'
+          $ErrorActionPreference='Stop'
+          $user=[Security.Principal.WindowsIdentity]::GetCurrent()
+          $groups=(& whoami.exe /groups | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Rickon group enumeration failed' }
+          $label=[regex]::Match($groups,'S-1-16-\d+').Value
+          $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+          if ($user.Name -ine 'NORTH\rickon.stark' -or
+              $user.User.Value -cne '__SID__' -or
+              $label -ne 'S-1-16-8192' -or $session -ne __SESSION__) {
+              throw 'Wrong learner identity, integrity or session; refusing script modification'
+          }
+          $script='C:\ProgramData\KingdomMetrics\Tasks\maint.cmd'
+          $before=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          $first='@echo off'
+          $second='whoami.exe > C:\ProgramData\KingdomMetrics\Evidence\recovery-baseline.txt'
+          $third='"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive'
+          if ($before.Count -ne 2 -or $before[0] -cne $first -or $before[1] -cne $second) {
+              throw 'Baseline recovery script drifted; refusing learner write'
+          }
+          Add-Content -LiteralPath $script -Value $third -ErrorAction Stop
+          $after=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($after.Count -ne 3 -or $after[0] -cne $first -or
+              $after[1] -cne $second -or $after[2] -cne $third) {
+              throw 'Learner script readback did not match three-line fixture'
+          }
+          [IO.File]::WriteAllLines('__PROOF__',@(
+              "name=$($user.Name)","sid=$($user.User.Value)",
+              "integrity=$label","session=$session",'write=PASS','lines=3'
+          ),[Text.Encoding]::ASCII)
+          '@
+              $body=$body.Replace('__PROOF__',$proof).Replace('__SID__',$sid).Replace('__SESSION__',[string]$session)
+              $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+              $action=New-ScheduledTaskAction -Execute 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Argument "-NoProfile -NonInteractive -EncodedCommand $encoded"
+              $principal=New-ScheduledTaskPrincipal -UserId 'NORTH\rickon.stark' -LogonType Interactive -RunLevel Limited
+              $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+              # No trigger: the temporary task cannot start on a schedule.
+              Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
+              $created=$true
+              $Ansible.Changed=$true  # Temporary task was created, even if subsequently removed.
+              $task=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+              $logon=[string]$task.Principal.LogonType
+              $level=[string]$task.Principal.RunLevel
+              $principalId=[string]$task.Principal.UserId
+              $triggers=@($task.Triggers | Where-Object { $null -ne $_ })
+              # Compare SID, not the presentation of a domain-qualified username.
+              try {
+                  if ($principalId -like 'S-1-*') {
+                      $actualSid=$principalId
+                  } else {
+                      $actualSid=([Security.Principal.NTAccount]::new($principalId)).Translate([Security.Principal.SecurityIdentifier]).Value
+                  }
+              } catch {
+                  throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_PRINCIPAL_CANNOT_RESOLVE'
+              }
+              if ($actualSid -cne $sid) {
+                  throw 'NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_PRINCIPAL_SID_MISMATCH'
+              }
+              if ($logon -notin @('Interactive','InteractiveToken','3')) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_LOGON_TYPE actual={0}' -f $logon)
+              }
+              if ($level -notin @('Limited','LeastPrivilege','0')) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_RUN_LEVEL actual={0}' -f $level)
+              }
+              if ($triggers.Count -ne 0) {
+                  throw ('NORTH_TOPIC20_MEDIUM_PROBE=FAIL TASK_TRIGGERS actual={0}' -f $triggers.Count)
+              }
+              Write-Output 'NORTH_TOPIC20_MEDIUM_PROBE_TASK_METADATA=PASS'
+              Start-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+              for ($i=0;$i -lt 30;$i++) {
+                  if (Test-Path -LiteralPath $proof -PathType Leaf) { break }
+                  Start-Sleep -Seconds 1
+              }
+              if (-not (Test-Path -LiteralPath $proof -PathType Leaf)) { throw 'No token proof emitted' }
+              $values=@{}
+              foreach ($line in @(Get-Content -LiteralPath $proof -ErrorAction Stop)) {
+                  if ($line -match '^([a-z]+)=(.*)$') { $values[$matches[1]]=$matches[2] }
+              }
+              if ($values.name -ine 'NORTH\rickon.stark' -or $values.sid -ne $sid -or
+                  $values.integrity -ne 'S-1-16-8192' -or [int]$values.session -ne $session -or
+                  $values.write -cne 'PASS' -or $values.lines -cne '3') {
+                  throw ('Unexpected Rickon token: user={0} label={1} session={2} expectedSession={3}' -f
+                    $values.name,$values.integrity,$values.session,$session)
+              }
+              $passed=$true
+          }
+          finally {
+              if ($created) {
+                  $t=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
+                  if ($t -and $t.State -eq 'Running') {
+                      Stop-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+                  }
+                  if ($t) {
+                      Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false -ErrorAction Stop
+                  }
+              }
+              if (Test-Path -LiteralPath $proof) {
+                  Remove-Item -LiteralPath $proof -Force -ErrorAction Stop
+              }
+              $cleanupOk=(-not (Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue)) -and
+                  (-not (Test-Path -LiteralPath $proof))
+              if (-not $cleanupOk) { throw 'Scoped learner-write task cleanup failed' }
+              if (-not $passed) {
+                  # Restore only our EXACT appended line after an interrupted learner-write qualification.
+                  $maybe=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+                  $exact='"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive'
+                  if ($maybe.Count -eq 3 -and $maybe[0] -ceq $original[0] -and
+                      $maybe[1] -ceq $original[1] -and $maybe[2] -ceq $exact) {
+                      [IO.File]::WriteAllLines($script,$original,[Text.Encoding]::ASCII)
+                  }
+              }
+          }
+          $after=@(Get-Content -LiteralPath $script -ErrorAction Stop)
+          if ($after.Count -ne 3 -or $after[0] -cne $original[0] -or
+              $after[1] -cne $original[1] -or
+              $after[2] -cne '"C:\ProgramData\KingdomMetrics\Bin\KingdomMetricsSessionShell.exe" --north-topic20-interactive') {
+              throw 'Learner-owned script is not the expected three lines'
+          }
+          if (-not $passed) { throw 'Rickon session write validation failed' }
+          Write-Output "NORTH_TOPIC20_RICKON_RDP_SESSION=PASS ID=$session"
+          Write-Output 'NORTH_TOPIC20_RICKON_SESSION_MEDIUM=PASS'
+          Write-Output 'NORTH_TOPIC20_RICKON_TEMP_CLEANUP=PASS'
+          Write-Output 'NORTH_TOPIC20_RICKON_WRITE=PASS'
+      register: north_topic20_probe
+    - name: Publish exact evidence to Kali
+      ansible.builtin.debug:
+        var: north_topic20_probe.output
