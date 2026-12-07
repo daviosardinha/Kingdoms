@@ -144,6 +144,25 @@ class Topic20AutonomousSource(unittest.TestCase):
         self.assertNotIn('"north_t20_interactive_action":"arm"', AUTONOMOUS_RUNNER)
         self.assertIn("Repetition.Interval -ne 'PT2M'", HELPER)
 
+    def test_system_helper_allows_safe_reentry_after_shell_exits(self):
+        self.assertIn("private static void RetireExitedShellProof()", SOURCE)
+        self.assertIn('if (File.Exists(Proof)) RetireExitedShellProof();', SOURCE)
+        self.assertIn("Process.GetProcessById(pid)", SOURCE)
+        self.assertIn("oldProcessExited = old.HasExited;", SOURCE)
+        self.assertIn("catch (ArgumentException)", SOURCE)
+        self.assertIn("Previous proof PID still active; refusing duplicate shell", SOURCE)
+        self.assertIn("Protected shell proof malformed; refusing automatic reset", SOURCE)
+        self.assertIn("if (!oldProcessExited)", SOURCE)
+        self.assertIn("File.Delete(Proof);", SOURCE)
+        self.assertIn('new Mutex(false, @"Global\\NORTH_T20_SYSTEM_SHELL")', SOURCE)
+        self.assertIn("if (gateAcquired) gate.ReleaseMutex()", SOURCE)
+        self.assertLess(SOURCE.index('WindowsIdentity.GetCurrent().User.Value != "S-1-5-18"'),
+                        SOURCE.index("RetireExitedShellProof();"))
+        self.assertLess(SOURCE.index("if (!oldProcessExited)"),
+                        SOURCE.index("File.Delete(Proof);"))
+        self.assertLess(SOURCE.index("gateAcquired = gate.WaitOne(0, false)"),
+                        SOURCE.index("RetireExitedShellProof();"))
+
     def test_existing_manual_pilot_is_separate(self):
         self.assertIn("north-topic20-rickon-session-write.yml", PILOT)
         self.assertIn("run independent-arm", PILOT)
