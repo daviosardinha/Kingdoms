@@ -90,7 +90,7 @@ for marker in 'NORTH_TOPIC20_STATE_SCRIPT=ORIGINAL_TWO_LINE' \
 done
 # Only the already-owned, fully-restored helper may be removed.
 run old-helper-remove NORTH_TOPIC20_INTERACTIVE_HELPER_REMOVED=PASS pilot remove
-run new-helper-install NORTH_TOPIC20_INTERACTIVE_HELPER_INSTALLED=PASS pilot install
+run new-helper-install NORTH_TOPIC20_PILOT_STAGE=PASS pilot install
 run new-helper-validate NORTH_TOPIC20_INTERACTIVE_HELPER_VALID=PASS \
   play north-topic20-interactive-pilot.yml '{"north_t20_interactive_action":"validate"}'
 run auto-resume NORTH_TOPIC20_AUTO_TASK_STATE=ENABLED \
