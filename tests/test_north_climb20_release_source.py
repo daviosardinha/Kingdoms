@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/validate-north-climb20-release.py"
@@ -83,3 +84,26 @@ def test_failed_stage_never_claims_interactive_execution():
     assert "NORTH_TOPIC20_AUTONOMOUS_SYSTEM_CMD=PASS" not in source
     assert "NORTH_CLIMB20_CONFIG_AND_REVERSIBILITY=PASS" in source
     assert "NORTH_TOPIC20_AUTO_READY=PASS" in source
+
+class Climb20ReleaseSourceTests(unittest.TestCase):
+    def test_manifest(self):
+        test_exact_course_mapping_is_19_plus_separate_topic20()
+
+    def test_opt_in_required(self):
+        test_default_invocation_is_blocked_without_explicit_opt_in()
+
+    def test_lifecycle_order(self):
+        test_lpe_lifecycle_and_ad_checks_are_in_order()
+
+    def test_stage_markers(self):
+        test_synthetic_stage_requires_success_exit_and_evidence(self._tempdir())
+
+    def _tempdir(self):
+        from tempfile import TemporaryDirectory
+        # Keep the temporary directory until the test ends.
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        return Path(self._tmp.name)
+
+    def test_no_interactive_claims(self):
+        test_failed_stage_never_claims_interactive_execution()
