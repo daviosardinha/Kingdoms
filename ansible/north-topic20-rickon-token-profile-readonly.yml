@@ -1,0 +1,48 @@
+---
+# Read-only profile of the Ansible Windows runas token. No guest changes.
+- name: NORTH Topic20 Rickon token classification
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_t20_token_check_execute: false
+  tasks:
+    - name: Require opt-in and private password environment
+      ansible.builtin.assert:
+        that:
+          - north_t20_token_check_execute | bool
+          - lookup('env','NORTH_RICKON_PASSWORD') | length > 0
+      no_log: true
+    - name: Obtain exact Windows token metadata as Rickon
+      become: true
+      become_method: runas
+      become_user: 'NORTH\rickon.stark'
+      vars:
+        ansible_become_password: "{{ lookup('env','NORTH_RICKON_PASSWORD') }}"
+        ansible_become_flags: 'logon_type=interactive logon_flags=with_profile'
+      ansible.windows.win_whoami:
+      register: north_t20_win_identity
+      no_log: true
+    - name: Validate returned identity before exposing sanitized token attributes
+      ansible.builtin.assert:
+        that:
+          - north_t20_win_identity.account.domain_name | lower == 'north'
+          - north_t20_win_identity.account.account_name | lower == 'rickon.stark'
+          - north_t20_win_identity.label.sid is match('^S-1-16-[0-9]+$')
+        fail_msg: 'Wrong user or malformed token metadata'
+      no_log: true
+    - name: Compute minimum token details without revealing credentials
+      ansible.builtin.set_fact:
+        north_t20_token_sid: '{{ north_t20_win_identity.label.sid }}'
+        north_t20_logon_type: '{{ north_t20_win_identity.logon_type | default("UNKNOWN") }}'
+        north_t20_admin_aces: "{{ north_t20_win_identity.groups | default([]) | selectattr('sid', 'equalto', 'S-1-5-32-544') | list }}"
+      no_log: true
+    - name: Publish normalized integrity and membership
+      ansible.builtin.debug:
+        msg:
+          - 'NORTH_TOPIC20_RUNAS_IDENTITY=NORTH\rickon.stark'
+          - 'NORTH_TOPIC20_RUNAS_INTEGRITY_SID={{ north_t20_token_sid }}'
+          - 'NORTH_TOPIC20_RUNAS_INTEGRITY={{ {"S-1-16-8192":"MEDIUM","S-1-16-12288":"HIGH","S-1-16-16384":"SYSTEM"}.get(north_t20_token_sid,"OTHER") }}'
+          - 'NORTH_TOPIC20_RUNAS_LOGON_TYPE={{ north_t20_logon_type }}'
+          - 'NORTH_TOPIC20_RUNAS_ADMIN_GROUP={{ "PRESENT" if north_t20_admin_aces | length > 0 else "ABSENT" }}'
+          - 'NORTH_TOPIC20_RUNAS_ADMIN_ATTRIBUTES={{ north_t20_admin_aces[0].attributes | join(",") if north_t20_admin_aces | length > 0 else "NONE" }}'
+          - 'NORTH_TOPIC20_RUNAS_TOKEN_PROFILE=PASS'
