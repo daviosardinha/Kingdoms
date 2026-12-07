@@ -16,6 +16,7 @@ PILOT = (ROOT / "scripts/validate-north-topic20-interactive-full.sh").read_text(
 AUTONOMOUS_RUNNER = (ROOT / "scripts/validate-north-topic20-autonomous.sh").read_text(encoding="utf-8")
 READONLY = (ROOT / "ansible/north-topic20-autonomous-readonly.yml").read_text(encoding="utf-8")
 UPGRADE = (ROOT / "scripts/upgrade-north-topic20-replay-helper.sh").read_text(encoding="utf-8")
+RESUME = (ROOT / "scripts/resume-north-topic20-replay-upgrade.sh").read_text(encoding="utf-8")
 MANIFEST = (ROOT / "playbooks.yml").read_text(encoding="utf-8")
 
 
@@ -177,6 +178,28 @@ class Topic20AutonomousSource(unittest.TestCase):
         self.assertLess(UPGRADE.index("run new-helper-install"), UPGRADE.index("run auto-resume"))
         self.assertNotIn("pilot arm", UPGRADE)
         self.assertNotIn("pilot disarm", UPGRADE)
+
+    def test_upgrade_wrapper_accepts_verified_inner_install_success(self):
+        self.assertIn("run new-helper-install NORTH_TOPIC20_PILOT_STAGE=PASS pilot install", UPGRADE)
+        self.assertIn("NORTH_TOPIC20_INTERACTIVE_HELPER_INSTALLED=PASS", PILOT)
+
+    def test_partial_upgrade_resume_is_scoped_and_checks_installed_provenance(self):
+        self.assertIn("new-helper-install.log", RESUME)
+        self.assertIn("NORTH_TOPIC20_PILOT_STAGE=PASS", RESUME)
+        self.assertIn("NORTH_TOPIC20_INTERACTIVE_HELPER_VALID=PASS", RESUME)
+        self.assertIn("git diff --quiet", RESUME)
+        self.assertIn("KingdomMetricsSessionShell.cs", RESUME)
+        self.assertIn("NORTH_TOPIC20_AUTO_SNAPSHOT_TASK=Disabled", RESUME)
+        self.assertIn("NORTH_TOPIC20_AUTO_SNAPSHOT_DACL_PROTECTED=True", RESUME)
+        self.assertIn("NORTH_TOPIC20_AUTO_SNAPSHOT_ACE_COUNT=3", RESUME)
+        self.assertIn("NORTH_TOPIC20_STATE_SCRIPT=ORIGINAL_TWO_LINE", RESUME)
+        self.assertIn("NORTH_TOPIC20_STATE_SHELL_PROOF=False", RESUME)
+        self.assertIn("NORTH_TOPIC20_STATE_RECOVERY_PROOF=False", RESUME)
+        self.assertLess(RESUME.index("run disabled-task"), RESUME.index("run resume"))
+        self.assertLess(RESUME.index("run helper"), RESUME.index("run resume"))
+        self.assertNotIn("pilot install", RESUME)
+        self.assertNotIn("pilot arm", RESUME)
+        self.assertIn("NORTH_TOPIC20_REPLAY_READY=PASS", RESUME)
 
     def test_existing_manual_pilot_is_separate(self):
         self.assertIn("north-topic20-rickon-session-write.yml", PILOT)
