@@ -13,6 +13,7 @@ SERVICE = (ROOT / "ansible/north-topic20-recovery-pilot.yml").read_text(encoding
 HELPER = (ROOT / "ansible/north-topic20-interactive-pilot.yml").read_text(encoding="utf-8")
 SOURCE = (ROOT / "assets/north-topic20/KingdomMetricsSessionShell.cs").read_text(encoding="utf-8")
 PILOT = (ROOT / "scripts/validate-north-topic20-interactive-full.sh").read_text(encoding="utf-8")
+AUTONOMOUS_RUNNER = (ROOT / "scripts/validate-north-topic20-autonomous.sh").read_text(encoding="utf-8")
 MANIFEST = (ROOT / "playbooks.yml").read_text(encoding="utf-8")
 
 
@@ -102,6 +103,14 @@ class Topic20AutonomousSource(unittest.TestCase):
         self.assertIn("SetTokenInformation(target, 12, ref session", SOURCE)
         self.assertIn("CreateProcessAsUser(target", SOURCE)
         self.assertIn("if (File.Exists(Proof))", SOURCE)
+
+    def test_observe_auto_uses_recurring_task_not_one_shot(self):
+        self.assertIn("north_t20_interactive_action in ['observe','observe-auto']", HELPER)
+        self.assertIn("Workstation Metrics Automatic Recovery", HELPER)
+        self.assertIn("Workstation Metrics Automatic Recovery", AUTO)
+        self.assertIn('"north_t20_interactive_action":"observe-auto"', AUTONOMOUS_RUNNER)
+        self.assertNotIn('"north_t20_interactive_action":"arm"', AUTONOMOUS_RUNNER)
+        self.assertIn("Repetition.Interval -ne 'PT2M'", HELPER)
 
     def test_existing_manual_pilot_is_separate(self):
         self.assertIn("north-topic20-rickon-session-write.yml", PILOT)
