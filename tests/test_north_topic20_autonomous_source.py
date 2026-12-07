@@ -14,6 +14,7 @@ HELPER = (ROOT / "ansible/north-topic20-interactive-pilot.yml").read_text(encodi
 SOURCE = (ROOT / "assets/north-topic20/KingdomMetricsSessionShell.cs").read_text(encoding="utf-8")
 PILOT = (ROOT / "scripts/validate-north-topic20-interactive-full.sh").read_text(encoding="utf-8")
 AUTONOMOUS_RUNNER = (ROOT / "scripts/validate-north-topic20-autonomous.sh").read_text(encoding="utf-8")
+READONLY = (ROOT / "ansible/north-topic20-autonomous-readonly.yml").read_text(encoding="utf-8")
 MANIFEST = (ROOT / "playbooks.yml").read_text(encoding="utf-8")
 
 
@@ -92,6 +93,26 @@ class Topic20AutonomousSource(unittest.TestCase):
                         AUTO.index("BLOCKED_DACL_MISSING_REQUIRED_RIGHTS"))
         self.assertLess(AUTO.index("BLOCKED_DACL_MISSING_REQUIRED_RIGHTS"),
                         AUTO.index("if ($operation -eq 'apply' -and -not $registered.Enabled)"))
+
+    def test_acl_comparison_avoids_powershell_enum_bitwise_cast(self):
+        self.assertIn("$ace -isnot [Security.AccessControl.CommonAce]", AUTO)
+        self.assertIn("$ace.AceType.ToString() -cne 'AccessAllowed'", AUTO)
+        self.assertIn("$ace.IsInherited -or [int]$ace.AceFlags -ne 0", AUTO)
+        self.assertIn("(([int]$raw.ControlFlags) -band 4096) -eq 0", AUTO)
+        self.assertNotIn("$ace.AceFlags -band [Security.AccessControl.AceFlags]", AUTO)
+        self.assertNotIn("$ace.AceType -ne [Security.AccessControl.AceType]", AUTO)
+        self.assertLess(AUTO.index("BLOCKED_UNEXPECTED_ACE"),
+                        AUTO.index("if ($operation -eq 'apply' -and -not $registered.Enabled)"))
+
+    def test_readonly_diagnostic_cannot_modify_task_or_script(self):
+        self.assertIn("NORTH_TOPIC20_AUTO_SNAPSHOT_TASK=", READONLY)
+        self.assertIn("NORTH_TOPIC20_AUTO_SNAPSHOT_ACE", READONLY)
+        self.assertIn("NORTH_TOPIC20_AUTO_SNAPSHOT_DACL_PROTECTED=", READONLY)
+        for forbidden in ("Register-ScheduledTask", "Enable-ScheduledTask",
+                          "Disable-ScheduledTask", "Unregister-ScheduledTask",
+                          "SetSecurityDescriptor(", "Stop-Process", "Set-Content",
+                          "Add-Content", "Start-ScheduledTask"):
+            self.assertNotIn(forbidden, READONLY)
 
     def test_no_pilot_collisions_or_silent_replacements(self):
         self.assertIn("Workstation Metrics Automatic Recovery", AUTO)
