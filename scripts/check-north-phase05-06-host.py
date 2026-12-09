@@ -11,6 +11,8 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instance", default="cd34fb-north-vmware")
+    parser.add_argument("--check-owner-with-sudo", action="store_true",
+                        help="Allow sudo to read the protected VMware owner record only")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     expected = {"GOAD-ROUTER", "GOAD-DC01", "GOAD-DC02", "GOAD-SRV02", "GOAD-WS01"}
@@ -43,12 +45,22 @@ def main():
         report("instance", "FAIL", type(exc).__name__)
 
     try:
-        owner = json.loads(Path("/etc/vmware/kingdoms-course1-owner.json").read_text())
+        owner_path = Path("/etc/vmware/kingdoms-course1-owner.json")
+        try:
+            raw_owner = owner_path.read_text()
+        except PermissionError:
+            if not args.check_owner_with_sudo:
+                raise
+            raw_owner = subprocess.check_output(
+                ["sudo", "--", "/usr/bin/cat", "--", str(owner_path)],
+                text=True, timeout=120
+            )
+        owner = json.loads(raw_owner)
         ok = Path(owner["provider"]).resolve() == provider.resolve()
         report("network owner", "PASS" if ok else "FAIL", "matches selected provider" if ok else "owner mismatch")
     except PermissionError:
         report("network owner", "REVIEW", "owner record not readable by current user")
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         report("network owner", "FAIL", type(exc).__name__)
 
     try:
