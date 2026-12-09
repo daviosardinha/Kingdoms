@@ -1,0 +1,121 @@
+# NORTH Phase 05 and 06 curriculum acceptance
+
+## Scope
+
+Read the Ravens and Walk the Halls share 47 approved learning objectives and one existing NORTH infrastructure. The Linux and Windows guides use complementary tools. Retain the established technical terminology from the author's [GOAD notes](https://www.notion.so/30c79e9ad7c980beac23e1bb440a74e9). Manual learning precedes graph-based analysis, which belongs in Phase 07. This document tracks educational coverage, not an exploitation or vulnerability deployment plan.
+
+## Existing evidence
+
+- Baseline main commit at planning: `c4d7ccb464ec9256c53c0fd5abc3998c6e39b715`.
+- Host preflight commit: `2c02c5eb5eb6305048db739f89ffd0eb05e071cd`.
+- Operator-reported host acceptance on 2026-12-09: PASS. See PR #123.
+- The selected instance was installed, the VMware owner matched, and all five expected NORTH guests were running.
+- Host acceptance is not guest health, curriculum acceptance, or proof of a vulnerable configuration.
+
+## Shared acceptance criteria
+
+For each objective, review the explanation of normal behavior, terminology, the relevant security principle, and the limitations of available evidence. Both platform guides should teach the same concept without requiring identical tools or outputs. Use approved, non-sensitive example outputs and distinguish configuration evidence from inference. Record missing coverage explicitly. Never mark a topic accepted based solely on a successful host preflight.
+
+Keep guest and directory state unchanged during ordinary documentation review. No new deployment, credential extraction, automated weakness discovery, or changes to existing training configurations are authorized by this document.
+
+## Approved curriculum
+
+### Authenticated Enumeration Fundamentals
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 01 | Introduction to Authenticated Domain Enumeration | Pending | Pending |
+| 02 | NTLM and Kerberos Authentication | Pending | Pending |
+| 03 | LDAP, LDAPS and Global Catalog | Pending | Pending |
+| 04 | LDAP Filters and Active Directory Attributes | Pending | Pending |
+| 05 | Domain and Forest Enumeration | Pending | Pending |
+
+### Identity Enumeration
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 06 | Domain User Enumeration | Pending | Pending |
+| 07 | Sensitive Information in User Attributes | Pending | Pending |
+| 08 | Domain Group Enumeration | Pending | Pending |
+| 09 | Nested Group Membership Enumeration | Pending | Pending |
+| 10 | Privileged Groups and Protected Users | Pending | Pending |
+| 11 | UserAccountControl Enumeration | Pending | Pending |
+| 12 | Domain Password Policy and FGPP Enumeration | Pending | Pending |
+| 13 | Stale and Inactive Account Enumeration | Pending | Pending |
+| 14 | Tombstone and Deleted Object Enumeration | Pending | Pending |
+
+### Infrastructure Enumeration
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 15 | Domain Computer Enumeration | Pending | Pending |
+| 16 | Domain Controller and FSMO Enumeration | Pending | Pending |
+| 17 | Active Directory Integrated DNS Enumeration | Pending | Pending |
+| 18 | Organizational Unit Enumeration | Pending | Pending |
+| 19 | Domain Trust Enumeration | Pending | Pending |
+| 20 | SMB Signing and LDAP Security Enumeration | Pending | Pending |
+
+### Resource and Service Enumeration
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 21 | Authenticated SMB and RPC Enumeration | Pending | Pending |
+| 22 | SMB Share Enumeration | Pending | Pending |
+| 23 | SYSVOL and NETLOGON Enumeration | Pending | Pending |
+| 24 | Group Policy Preferences (GPP) | Pending | Pending |
+| 25 | MSSQL Enumeration | Pending | Pending |
+| 26 | Remote Access and Service Enumeration | Pending | Pending |
+| 27 | Local Administrator Enumeration | Pending | Pending |
+| 28 | User Session Enumeration | Pending | Pending |
+
+### Kerberos and Service Account Enumeration
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 29 | Service Account and SPN Enumeration | Pending | Pending |
+| 30 | AS-REP Roasting Fundamentals | Pending | Pending |
+| 31 | Kerberoasting Fundamentals | Pending | Pending |
+| 32 | Kerberos Encryption Types | Pending | Pending |
+| 33 | Unconstrained Delegation Enumeration | Pending | Pending |
+| 34 | Constrained Delegation Enumeration | Pending | Pending |
+| 35 | Resource-Based Constrained Delegation Enumeration | Pending | Pending |
+| 36 | Machine Account Quota (MAQ) | Pending | Pending |
+| 37 | LAPS Enumeration | Pending | Pending |
+| 38 | gMSA Enumeration | Pending | Pending |
+
+### Active Directory Permissions
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 39 | ACL and ACE Enumeration | Pending | Pending |
+| 40 | Object Ownership and Permission Inheritance | Pending | Pending |
+| 41 | AdminSDHolder and Protected Objects | Pending | Pending |
+| 42 | Group Policy Object (GPO) Enumeration | Pending | Pending |
+| 43 | Directory Replication Permissions | Pending | Pending |
+| 44 | Key Credential Link and Shadow Credentials Fundamentals | Pending | Pending |
+
+### Active Directory Certificate Services
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 45 | ADCS Enumeration | Pending | Pending |
+| 46 | Certificate Template Enumeration | Pending | Pending |
+
+### Enumeration Review
+
+| # | Approved topic | Linux material | Windows material |
+|---|---|---|---|
+| 47 | Consolidating and Validating Enumeration Results | Pending | Pending |
+
+## Release criteria
+
+- Both guides reviewed against the approved curriculum and the GOAD notes.
+- Expected platform differences and limitations documented.
+- Normal infrastructure health and exercise isolation confirmed using existing administrative checks.
+- Previous release evidence preserved and any outstanding regression review recorded.
+- All unsupported objectives remain explicitly pending or are resolved through a curriculum decision.
+- Record evidence and review results in GitHub before merge.
+
+## Current status
+
+Host preflight: PASS (operator evidence). Curriculum content review: PENDING. Guest health and regression review for this phase: PENDING. No live topic-level validation has been performed by the host script.
