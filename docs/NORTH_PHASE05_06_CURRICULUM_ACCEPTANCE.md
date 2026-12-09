@@ -119,3 +119,27 @@ Keep guest and directory state unchanged during ordinary documentation review. N
 ## Current status
 
 Host preflight: PASS (operator evidence). Curriculum content review: PENDING. Guest health and regression review for this phase: PENDING. No live topic-level validation has been performed by the host script.
+
+## Foundational readiness review — 2026-12-09
+
+References at the approved main baseline:
+
+- [Fresh-install acceptance history](https://github.com/daviosardinha/Kingdoms/blob/c4d7ccb464ec9256c53c0fd5abc3998c6e39b715/docs/NORTH_ONE_COMMAND_FRESH_INSTALL_ACCEPTANCE.md)
+- [DC readiness follow-up](https://github.com/daviosardinha/Kingdoms/blob/c4d7ccb464ec9256c53c0fd5abc3998c6e39b715/docs/NORTH_DC_HOLD_READINESS_2026-12-02.md)
+- [Host preflight evidence](https://github.com/daviosardinha/Kingdoms/pull/123#issuecomment-7551328974)
+
+The installation documentation identifies DC01 as KINGSLANDING, DC02 as WINTERFELL, SRV02 as CASTELBLACK, and WS01 as the client. The historical installation acceptance records identity, time, trust, and exercise-mode checks. The operator's December 7 fresh installation output also reports runtime acceptance PASS. Older readiness problems are historical evidence rather than proof of a current defect.
+
+| Objective | Infrastructure evidence | Lesson review |
+|---|---|---|
+| 01 Authenticated Domain Enumeration | Directory infrastructure and authenticated runtime acceptance recorded | Pending |
+| 02 NTLM and Kerberos Authentication | Domain authentication and time/trust prerequisites documented | Pending protocol-specific evidence |
+| 03 LDAP, LDAPS and Global Catalog | Directory infrastructure established | Pending interface and visibility review |
+| 04 LDAP Filters and Active Directory Attributes | Directory infrastructure established | Pending lesson review |
+| 05 Domain and Forest Enumeration | Parent-child topology and trust documented | Pending lesson review |
+
+No new infrastructure requirement has been established for the introductory lesson. The documentation does not establish that every interface, permission, or learning outcome is available to every learner identity. Do not mark the remaining objectives as passed on the strength of the infrastructure evidence.
+
+## Lesson development workflow
+
+Review and write the shared concepts, then validate normal behavior and approved example outputs during lesson development. Avoid a duplicate manual execution cycle before writing. Keep the approved technical titles, explain the difference between authentication and authorization, and record platform-specific limitations. Keep BloodHound in Phase 07. Use the existing installation rather than performing a new deployment for this documentation review.
