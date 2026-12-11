@@ -16,7 +16,12 @@ readonly AD_READINESS_TIMEOUT_SECONDS=300
 # Only NORTH gets a longer bounded W32Time convergence window, and only after
 # all identity checks have passed and the failure reason is specifically time.
 readonly AD_MEMBER_TIME_CONVERGENCE_TIMEOUT_SECONDS=600
-readonly AD_READINESS_PROBE_TIMEOUT_SECONDS=15
+# NORTH local guest operations have several bounded VMware calls per probe.
+if [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+    readonly AD_READINESS_PROBE_TIMEOUT_SECONDS=30
+else
+    readonly AD_READINESS_PROBE_TIMEOUT_SECONDS=15
+fi
 readonly AD_READINESS_RETRY_DELAY_SECONDS=5
 readonly AD_REPAIR_TIMEOUT_SECONDS=90
 
@@ -376,6 +381,21 @@ ensure_vm_nat_state() {
         "${action}"
 }
 
+north_guest_powershell_capture() {
+    local vm="$1"
+    local script="$2"
+    local timeout_seconds="$3"
+    local -a isolation=()
+
+    [[ "${NORTH_ISOLATED_READINESS:-0}" == 1 ]] && isolation=(--isolated)
+    (
+        cd "${ROOT}"
+        printf '%s\n' "${script}" | python3 -m goad.course1_guest_probe \
+            --provider "${PROVIDER}" --machine "${vm}" \
+            --timeout "${timeout_seconds}" "${isolation[@]}"
+    ) 2>&1
+}
+
 vagrant_powershell_ready() {
     local vm="$1"
     local script="$2"
@@ -383,6 +403,16 @@ vagrant_powershell_ready() {
     local encoded
 
     (( timeout_seconds > 0 )) || return 124
+
+    if [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+        local output
+        if ! output="$(north_guest_powershell_capture "${vm}" "${script}" "${timeout_seconds}")"; then
+            printf '        [!] %s local readiness probe failed: %.500s\n' "${vm}" "${output}" >&2
+            return 1
+        fi
+        grep -Fxq 'KINGDOMS_DC_RUNTIME_READY' <<< "${output}"
+        return $?
+    fi
 
     encoded="$(
         printf '%s' "${script}" |
@@ -404,6 +434,11 @@ vagrant_powershell_capture() {
     local encoded
 
     (( timeout_seconds > 0 )) || return 124
+
+    if [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+        north_guest_powershell_capture "${vm}" "${script}" "${timeout_seconds}"
+        return $?
+    fi
 
     encoded="$(
         printf '%s' "${script}" |
@@ -569,6 +604,12 @@ POWERSHELL
 
         if [[ "${marker}" == KINGDOMS_DC_TIME_NOT_READY\|* ]]; then
             last_state="${marker#KINGDOMS_DC_TIME_NOT_READY|}"
+        elif [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+            # A missing marker can be an identity, guest execution or output
+            # contract failure. Do not mislabel it as a WinRM network failure.
+            local detail
+            detail="$(printf '%.400s' "${output}" | tr '\r\n' ' ')"
+            last_state="reason=guest_probe|detail=${detail:-no readiness marker}"
         else
             last_state="reason=transport"
         fi
@@ -948,6 +989,12 @@ POWERSHELL
 
         if [[ "${marker}" == KINGDOMS_MEMBER_NOT_READY\|* ]]; then
             last_state="${marker#KINGDOMS_MEMBER_NOT_READY|}"
+        elif [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+            # A missing marker can be an identity, guest execution or output
+            # contract failure. Do not mislabel it as a WinRM network failure.
+            local detail
+            detail="$(printf '%.400s' "${output}" | tr '\r\n' ' ')"
+            last_state="reason=guest_probe|detail=${detail:-no readiness marker}"
         else
             last_state="reason=transport"
         fi
@@ -1084,6 +1131,23 @@ prove_isolated_guest_ready() (
     [[ "${persistent}" == "FALSE" ]] ||
         fail "${vm}: exercise readiness probe requires persistent NAT to remain FALSE"
 
+    # NORTH must never use a stale shared NAT forward after isolation.
+    # Guest operations are bound to the exact registered VMX and validate the
+    # guest's runtime disconnected adapter before executing the AD contract.
+    if [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+        local NORTH_ISOLATED_READINESS=1
+        echo "        [*] proving isolated readiness over exact VMware guest operations"
+        case "${kind}" in
+            member) wait_domain_member_ready "${vm}" ;;
+            dc) wait_domain_controller_ready "${vm}" ;;
+            *) fail "Unknown isolated readiness kind for ${vm}: ${kind}" ;;
+        esac
+        [[ "$(get_start_connected "${vmx}")" == FALSE ]] ||
+            fail "${vm}: readiness probe changed persistent NAT isolation"
+        echo "        [+] ${vm} authenticated post-reboot readiness proven; runtime NAT disconnected"
+        return 0
+    fi
+
     echo "        [*] temporarily connecting runtime NAT for authenticated readiness"
 
     vmrun -T ws connectNamedDevice "${vmx}" ethernet0 >/dev/null 2>&1 ||
@@ -1120,9 +1184,8 @@ configure_windows_nat_exercise() {
     local vm
 
     # Members reboot first while their DCs are still healthy. Every restarted
-    # guest keeps ethernet0.startConnected=FALSE. The management NIC is then
-    # connected only long enough to prove authenticated Windows/domain
-    # readiness through Vagrant WinRM and is immediately disconnected again.
+    # guest keeps ethernet0.startConnected=FALSE. NORTH proves readiness through
+    # local guest operations; only legacy GOAD reconnects runtime NAT.
     for vm in "${DOMAIN_MEMBERS[@]}"; do
         ensure_vm_nat_state "${vm}" FALSE disconnect
         prove_isolated_guest_ready "${vm}" member
@@ -1242,7 +1305,7 @@ enter_exercise_mode() {
     # On a provisioning -> exercise transition, prove the full domain contract.
     # On a cold start of an already-recorded exercise range, persistent NAT is
     # intentionally still FALSE, so probe only the child-DC time dependency
-    # with temporary runtime NAT before checking members.
+    # before checking members. NORTH uses isolated local guest operations.
     if [[ "$(cat "${PROVIDER}/.goad-nomad-mode" 2>/dev/null || true)" != "exercise" ]]; then
         preflight_domain_health
     else
@@ -1267,6 +1330,22 @@ enter_exercise_mode() {
     echo "    member/workstation guests first; domain controllers last"
 
     configure_windows_nat_exercise
+
+    if [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+        local NORTH_ISOLATED_READINESS=1
+        local vm replication_script output
+        replication_script="$(cat "${ROOT}/scripts/north-replication-readiness.ps1")"
+        echo "[*] Proving NORTH inbound replication after all isolation restarts"
+        for vm in "${DOMAIN_CONTROLLERS[@]}"; do
+            if ! output="$(north_guest_powershell_capture "${vm}" "${replication_script}" 120)"; then
+                printf '%s\n' "${output}" >&2
+                fail "${vm}: replication readiness not proven; no automatic replay"
+            fi
+            printf '%s\n' "${output}"
+            grep -Fxq 'KINGDOMS_NORTH_REPLICATION_READY' <<< "${output}" ||
+                fail "${vm}: replication readiness marker missing"
+        done
+    fi
 
     verify_persistent_state FALSE
 
