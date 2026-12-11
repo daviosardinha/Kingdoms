@@ -6,6 +6,7 @@ param(
     [string]$RickonPassword = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($null -ne $Ansible -and $Action -in @('preflight','validate')) { $Ansible.Changed = $false }
 Import-Module ActiveDirectory -ErrorAction Stop
 
 # Opt-in NORTH child-domain fixture, never part of normal provisioning.
