@@ -1,0 +1,44 @@
+---
+# Opt-in NORTH Phase 05 tombstone fixture; never imported by the default installer.
+# Works on WINTERFELL only, using the existing NORTH inventory and credentials.
+- name: NORTH Phase 05 deleted-user and Reanimate Tombstones acceptance
+  hosts: dc02
+  gather_facts: false
+  vars_files:
+    - ../ad/NORTH/data/config.json
+  vars:
+    north_tombstone_action: preflight
+    north_tombstone_execute: false
+    north_tombstone_write_actions:
+      - install
+      - exercise
+      - reset
+      - remove
+  tasks:
+    - name: Enforce explicit action and opt-in for AD writes
+      ansible.builtin.assert:
+        that:
+          - north_tombstone_action in ['preflight','install','validate','exercise','reset','remove']
+          - north_tombstone_action not in north_tombstone_write_actions or (north_tombstone_execute | bool)
+          - domain_name == 'NORTH'
+        fail_msg: "Refusing unspecified action, non-NORTH inventory, or unapproved directory changes"
+
+    - name: Execute exact WINTERFELL-only tombstone check/fixture
+      ansible.windows.win_powershell:
+        script: "{{ lookup('ansible.builtin.file', playbook_dir + '/../assets/north-phase05/tombstone-fixture.ps1') }}"
+        parameters:
+          Action: "{{ north_tombstone_action }}"
+          Execute: "{{ north_tombstone_execute | bool }}"
+          RickonPassword: "{{ lab.domains['north.sevenkingdoms.local'].users['rickon.stark'].password if north_tombstone_action in ['validate','exercise'] else '' }}"
+      vars:
+        ansible_become: true
+        ansible_become_method: runas
+        ansible_become_user: 'NORTH\Administrator'
+        ansible_become_password: "{{ lab.domains['north.sevenkingdoms.local'].domain_password }}"
+      no_log: true
+      register: north_tombstone_result
+
+    - name: Report acceptance marker without exposing credentials
+      ansible.builtin.debug:
+        msg: "NORTH_PHASE05_TOMBSTONE_{{ north_tombstone_action | upper }}=PASS (see documentation for scope and reset)"
+      when: north_tombstone_result is succeeded
