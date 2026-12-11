@@ -32,7 +32,7 @@ if ($env:COMPUTERNAME -ine 'WINTERFELL' -or -not $machine.PartOfDomain -or $mach
 }
 if ((Get-ADDomain -Server $server).DistinguishedName -ine $base) { throw 'NORTH_TOMBSTONE_DOMAIN=FAIL' }
 $recycle = Get-ADOptionalFeature -Identity 'Recycle Bin Feature' -Server $server
-if (@($recycle.EnabledScopes).Count -ne 0) { throw 'NORTH_TOMBSTONE_MODE=FAIL: AD Recycle Bin must be disabled for classic tombstone training' }
+if ($recycle.EnabledScopes -and @($recycle.EnabledScopes).Count -ne 0) { throw 'NORTH_TOMBSTONE_MODE=FAIL: AD Recycle Bin must be disabled for classic tombstone training' }
 if ($Action -in @('install','exercise','reset','remove') -and -not $Execute) { throw 'NORTH_TOMBSTONE_WRITE=BLOCKED: explicit Execute=true required' }
 
 function Get-Owner {
@@ -65,9 +65,9 @@ function Get-FixtureOU {
     return $o
 }
 function New-AceSpec($dn, $rights, $objType, $inheritance, $inheritedType) {
-    $entry = New-Object System.DirectoryServices.DirectoryEntry("LDAP://$server/$dn")
+    $entry = [System.DirectoryServices.DirectoryEntry]::new("LDAP://$server/$dn")
     $security = $entry.ObjectSecurity
-    $rule = New-Object System.DirectoryServices.ActiveDirectoryAccessRule($script:groupSid, $rights, $script:allow, $objType, $inheritance, $inheritedType)
+    $rule = [System.DirectoryServices.ActiveDirectoryAccessRule]::new($script:groupSid, $rights, $script:allow, $objType, $inheritance, $inheritedType)
     return @{ Entry=$entry; Security=$security; Rule=$rule }
 }
 function Test-AceMatch($a, $b) {
@@ -111,13 +111,13 @@ function Assert-Permissions {
 function Get-RickonCredential {
     if (-not $RickonPassword) { throw 'RickonPassword required for validate/exercise' }
     $sec = ConvertTo-SecureString $RickonPassword -AsPlainText -Force
-    New-Object System.Management.Automation.PSCredential('NORTH\rickon.stark',$sec)
+    [System.Management.Automation.PSCredential]::new('NORTH\rickon.stark',$sec)
 }
 function Assert-RickonRead($owner) {
     $cred = Get-RickonCredential
     $seen = @(Get-ADObject -Server $server -Credential $cred -SearchBase $deletedBase -IncludeDeletedObjects -LDAPFilter "(&(isDeleted=TRUE)(sAMAccountName=$fixtureSam))" -Properties lastKnownParent -ErrorAction Stop)
     if ($seen.Count -ne 1 -or "$($seen[0].ObjectGUID)" -ine "$($owner.guid)") { throw 'NORTH_TOMBSTONE_RICKON_READ=FAIL' }
-    Write-Output 'NORTH_TOMBSTONE_RICKON_READ=PASS'
+    Write-Host 'NORTH_TOMBSTONE_RICKON_READ=PASS'
     return $seen[0]
 }
 function Remove-OwnedLive($owner) {
@@ -215,8 +215,8 @@ try {
     Enable-ADAccount -Identity $live.ObjectGUID -Server $server -Credential $cred -ErrorAction Stop
     $check = Get-ADUser -Identity $live.ObjectGUID -Server $server -Properties Enabled
     if (-not $check.Enabled) { throw 'Restored user remained disabled' }
-    $netCredential = New-Object System.Net.NetworkCredential($fixtureSam,$password,'NORTH')
-    $connection = New-Object System.DirectoryServices.Protocols.LdapConnection($server,$netCredential,[System.DirectoryServices.Protocols.AuthType]::Negotiate)
+    $netCredential = [System.Net.NetworkCredential]::new($fixtureSam,$password,'NORTH')
+    $connection = [System.DirectoryServices.Protocols.LdapConnection]::new($server,$netCredential,[System.DirectoryServices.Protocols.AuthType]::Negotiate)
     try { $connection.Bind() } finally { $connection.Dispose() }
     Write-Output 'NORTH_TOMBSTONE_RESTORED_IDENTITY_BIND=PASS'
 }
