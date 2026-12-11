@@ -18,8 +18,8 @@
     - name: Enforce explicit action and opt-in for AD writes
       ansible.builtin.assert:
         that:
-          - north_tombstone_action in ['preflight','install','validate','exercise','reset','remove']
-          - north_tombstone_action not in north_tombstone_write_actions or (north_tombstone_execute | bool)
+          - north_tombstone_action in ['preflight','install','validate','exercise','reset','remove','accept']
+          - north_tombstone_action not in (north_tombstone_write_actions + ['accept']) or (north_tombstone_execute | bool)
           - domain_name == 'NORTH'
         fail_msg: "Refusing unspecified action, non-NORTH inventory, or unapproved directory changes"
 
@@ -27,15 +27,16 @@
       ansible.windows.win_powershell:
         script: "{{ lookup('ansible.builtin.file', playbook_dir + '/../assets/north-phase05/tombstone-fixture.ps1') }}"
         parameters:
-          Action: "{{ north_tombstone_action }}"
+          Action: "{{ item }}"
           Execute: "{{ north_tombstone_execute | bool }}"
-          RickonPassword: "{{ lab.domains['north.sevenkingdoms.local'].users['rickon.stark'].password if north_tombstone_action in ['validate','exercise'] else '' }}"
+          RickonPassword: "{{ lab.domains['north.sevenkingdoms.local'].users['rickon.stark'].password if item in ['validate','exercise'] else '' }}"
       vars:
         ansible_become: true
         ansible_become_method: runas
         ansible_become_user: 'NORTH\Administrator'
         ansible_become_password: "{{ lab.domains['north.sevenkingdoms.local'].domain_password }}"
       no_log: true
+      loop: "{{ ['preflight','install','validate','exercise'] if north_tombstone_action == 'accept' else [north_tombstone_action] }}"
       register: north_tombstone_result
 
     - name: Report acceptance marker without exposing credentials
