@@ -1,0 +1,126 @@
+---
+# Read-only administrative health checks. Invoke from Kali with NORTH inventory.
+- name: NORTH administrative AD health preflight
+  hosts: dc02
+  gather_facts: false
+  any_errors_fatal: true
+
+  tasks:
+    - name: Confirm WINTERFELL identity and collect local AD health evidence
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              $cs.DomainRole -notin 4,5) {
+            throw 'Unexpected target identity; no further checks performed.'
+          }
+
+          Import-Module ActiveDirectory
+          $checks = @()
+          $feature = Get-ADOptionalFeature -Filter 'Name -eq "Recycle Bin Feature"' -Server localhost
+          if (-not $feature) { throw 'Recycle Bin feature metadata not returned.' }
+          Write-Output ("RECYCLE_BIN_ENABLED=" + [bool](@($feature.EnabledScopes).Count))
+          Write-Output '===== DCDIAG ====='
+          $diag = @(& dcdiag.exe /test:Advertising /test:Services /test:DNS /DnsBasic 2>&1)
+          $diagRc = $LASTEXITCODE
+          $diag | ForEach-Object { Write-Output "$_" }
+          $checks += [pscustomobject]@{
+            Check = 'DCDIAG'
+            Passed = ($diagRc -eq 0 -and
+                      -not (($diag -join "`n") -match '(?im)failed test'))
+          }
+
+          Write-Output '===== REPLICATION ====='
+          $summary = @(& repadmin.exe /showrepl localhost 2>&1)
+          $summaryRc = $LASTEXITCODE
+          $summary | ForEach-Object { Write-Output "$_" }
+          $dc = (Get-ADDomainController -Identity $env:COMPUTERNAME -Server localhost).HostName
+          Write-Output ("DC_UTC=" + [DateTime]::UtcNow.ToString('o'))
+          Write-Output '===== WINDOWS TIME SERVICE ====='
+          & w32tm.exe /query /source 2>&1 | ForEach-Object { Write-Output "$_" }
+          & w32tm.exe /query /status 2>&1 | ForEach-Object { Write-Output "$_" }
+          & w32tm.exe /query /peers 2>&1 | ForEach-Object { Write-Output "$_" }
+          Write-Output ("REPLICATION_TARGET=" + $dc)
+          $partners = @(Get-ADReplicationPartnerMetadata -Target $dc -Scope Server -PartnerType Inbound -Partition '*' -EnumerationServer $dc)
+          $failures = @(Get-ADReplicationFailure -Target $dc -Scope Server)
+          # KCC may retain a historical link record after its failure count returns to zero.
+          # Retain all records as evidence; only zero-count records are inactive.
+          $activeFailures = @($failures | Where-Object {
+            $null -eq $_.FailureCount -or $_.FailureCount -ne 0
+          })
+          Write-Output ("INBOUND_PARTITION_RELATIONSHIPS=" + $partners.Count)
+          $partners | Select-Object Server,Partner,Partition,LastReplicationAttempt,LastReplicationSuccess,LastReplicationResult,ConsecutiveReplicationFailures | Format-List | Out-String | Write-Output
+          Write-Output ("REPLICATION_FAILURE_RECORDS=" + $failures.Count)
+          Write-Output ("REPLICATION_ACTIVE_FAILURE_RECORDS=" + $activeFailures.Count)
+          $failures | Select-Object Server,Partner,FirstFailureTime,FailureCount,LastError,FailureType | Format-List | Out-String | Write-Output
+          # Validate all four expected inbound naming contexts, including ForestDnsZones.
+          # Native output can contain blank lines between every record field.
+          $summaryText = ($summary | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) -join "`n"
+          $expectedNCs = @(
+            'CN=Configuration,DC=sevenkingdoms,DC=local'
+            'CN=Schema,CN=Configuration,DC=sevenkingdoms,DC=local'
+            'DC=ForestDnsZones,DC=sevenkingdoms,DC=local'
+            'DC=sevenkingdoms,DC=local'
+          )
+          $missingOrFailedNCs = @($expectedNCs | Where-Object {
+            $pattern = '(?im)^[ \t]*' + [regex]::Escape($_) +
+              '[ \t]*\r?\n[ \t]*[^\r\n]+\\KINGSLANDING via RPC[ \t]*\r?\n' +
+              '[ \t]*DSA object GUID:[^\r\n]+\r?\n' +
+              '[ \t]*Last attempt @[^\r\n]+ was successful\.[ \t]*\r?$'
+            $summaryText -notmatch $pattern
+          })
+          $attempts = @($summary | Where-Object { "$_" -match '^\s*Last attempt @' })
+          $badAttempts = @($attempts | Where-Object { "$_" -notmatch 'was successful\.\s*$' })
+          $badPartners = @($partners | Where-Object {
+            $null -eq $_.LastReplicationResult -or
+            $null -eq $_.ConsecutiveReplicationFailures -or
+            $_.LastReplicationResult -ne 0 -or $_.ConsecutiveReplicationFailures -ne 0
+          })
+          Write-Output ("REPADMIN_SHOWREPL_RC=" + $summaryRc)
+          Write-Output ("EXPECTED_INBOUND_PARTITIONS=" + $expectedNCs.Count)
+          Write-Output ("MISSING_OR_FAILED_PARTITIONS=" + $missingOrFailedNCs.Count)
+          $missingOrFailedNCs | ForEach-Object { Write-Output "MISSING_OR_FAILED_NC=$_" }
+          Write-Output ("FAILED_OR_UNCONFIRMED_ATTEMPTS=" + $badAttempts.Count)
+          Write-Output ("FAILED_METADATA_RELATIONSHIPS=" + $badPartners.Count)
+          Write-Output '===== DCDIAG REPLICATIONS ====='
+          $replDiag = @(& dcdiag.exe /test:Replications 2>&1)
+          $replDiagRc = $LASTEXITCODE
+          $replDiag | ForEach-Object { Write-Output "$_" }
+          $replDiagText = $replDiag -join "`n"
+          $replDiagPassed = ($replDiagRc -eq 0 -and
+                             $replDiagText -match '(?im)\bWINTERFELL passed test Replications\b' -and
+                             $replDiagText -notmatch '(?im)failed test')
+          Write-Output ("DCDIAG_REPLICATIONS_RC=" + $replDiagRc)
+          # A generic rc=1 is only tolerated for a retained inactive failure
+          # record when all explicit and independent checks pass.
+          $summaryStatusValid = ($summaryRc -eq 0 -or
+            ($summaryRc -eq 1 -and $failures.Count -gt 0 -and $activeFailures.Count -eq 0))
+          $checks += [pscustomobject]@{
+            Check = 'Replication'
+            Passed = ($summaryStatusValid -and $replDiagPassed -and
+                      $attempts.Count -ge $expectedNCs.Count -and
+                      $missingOrFailedNCs.Count -eq 0 -and $badAttempts.Count -eq 0 -and
+                      $partners.Count -gt 0 -and $badPartners.Count -eq 0 -and
+                      $activeFailures.Count -eq 0)
+          }
+          $Ansible.Result = $checks
+          if (@($checks | Where-Object { -not $_.Passed }).Count -gt 0) {
+            $Ansible.Failed = $true
+          }
+      register: north_health
+      ignore_errors: true
+
+    - name: Report health evidence
+      ansible.builtin.debug:
+        var: north_health
+
+    - name: Require administrative preflight success
+      ansible.builtin.assert:
+        that:
+          - north_health is succeeded
+          - north_health.result is defined
+          - north_health.result | length == 2
+        fail_msg: NORTH administrative health preflight failed; review the evidence above.

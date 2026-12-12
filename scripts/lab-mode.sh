@@ -635,16 +635,37 @@ POWERSHELL
     fail "${vm} child-domain time hierarchy did not converge within 300s; ${last_state}; repair_attempted=${repair_attempted}"
 }
 
+# Report only bounded, non-secret diagnostic categories. Never print the
+# encoded command, communicator credentials, or unrestricted Vagrant output.
+north_readiness_probe_detail() {
+    local rc="$1"
+    local output="$2"
+    local stage
+    stage="$(printf '%s\n' "${output}" | tr -d '\r' | grep -E '^KINGDOMS_READINESS_STAGE=(services|shares|directory|dns|locator|member)$' | tail -n 1 || true)"
+    stage="${stage#*=}"
+    if [[ "${rc}" == 124 || "${rc}" == 137 ]]; then
+        printf 'reason=probe_timeout|rc=%s|stage=%s' "${rc}" "${stage:-unobserved}"
+    elif [[ -n "${stage}" ]]; then
+        printf 'reason=guest_probe_incomplete|rc=%s|stage=%s' "${rc}" "${stage}"
+    elif [[ "${rc}" != 0 ]]; then
+        printf 'reason=communicator_or_guest_exit|rc=%s|stage=unobserved' "${rc}"
+    else
+        printf 'reason=missing_marker|rc=0|stage=unobserved'
+    fi
+}
+
 wait_domain_controller_ready() {
     local vm="$1"
     local domain="${DC_DOMAIN[${vm}]}"
     local fqdn="${DC_FQDN[${vm}]}"
     local script
     local basic_ready=0
+    local output="" probe_rc=0 last_state="reason=unobserved"
 
     script="$(cat <<POWERSHELL
 \$ErrorActionPreference = 'Stop'
 \$Env:ADPS_LoadDefaultDrive = '0'
+Write-Output 'KINGDOMS_READINESS_STAGE=services'
 
 foreach (\$serviceName in @('NTDS','DNS','ADWS','Netlogon','Kdc','W32Time')) {
     \$service = Get-Service -Name \$serviceName -ErrorAction Stop
@@ -653,16 +674,20 @@ foreach (\$serviceName in @('NTDS','DNS','ADWS','Netlogon','Kdc','W32Time')) {
     }
 }
 
+Write-Output 'KINGDOMS_READINESS_STAGE=shares'
 foreach (\$shareName in @('SYSVOL','NETLOGON')) {
     if (-not (Get-SmbShare -Name \$shareName -ErrorAction SilentlyContinue)) {
         throw "\$shareName share is missing"
     }
 }
 
+Write-Output 'KINGDOMS_READINESS_STAGE=directory'
 Import-Module ActiveDirectory -ErrorAction Stop
 Get-ADRootDSE -Server '${fqdn}' -ErrorAction Stop | Out-Null
+Write-Output 'KINGDOMS_READINESS_STAGE=dns'
 Resolve-DnsName '_ldap._tcp.dc._msdcs.${domain}' -Server 127.0.0.1 -ErrorAction Stop | Out-Null
 
+Write-Output 'KINGDOMS_READINESS_STAGE=locator'
 \$savedPreference = \$ErrorActionPreference
 try {
     \$ErrorActionPreference = 'Continue'
@@ -694,7 +719,15 @@ POWERSHELL
         (( remaining < probe_timeout )) && probe_timeout="${remaining}"
         (( probe_timeout > 0 )) || break
 
-        if vagrant_powershell_ready "${vm}" "${script}" "${probe_timeout}"; then
+        if [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+            probe_rc=0
+            output="$(vagrant_powershell_capture "${vm}" "${script}" "${probe_timeout}")" || probe_rc=$?
+            if [[ "${probe_rc}" == 0 ]] && printf '%s\n' "${output}" | tr -d '\r' | grep -Fxq 'KINGDOMS_DC_RUNTIME_READY'; then
+                basic_ready=1
+                break
+            fi
+            last_state="$(north_readiness_probe_detail "${probe_rc}" "${output}")"
+        elif vagrant_powershell_ready "${vm}" "${script}" "${probe_timeout}"; then
             basic_ready=1
             break
         fi
@@ -703,7 +736,7 @@ POWERSHELL
         remaining=$((AD_READINESS_TIMEOUT_SECONDS - elapsed))
         (( remaining < 0 )) && remaining=0
         if (( elapsed >= next_report )); then
-            echo "        [*] waiting for ${vm} AD runtime readiness (${elapsed}s elapsed, ${remaining}s remaining)"
+            echo "        [*] waiting for ${vm} AD runtime readiness (${elapsed}s elapsed, ${remaining}s remaining); ${last_state}"
             next_report=$((next_report + 30))
         fi
 
@@ -715,7 +748,7 @@ POWERSHELL
         fi
     done
     (( basic_ready == 1 )) ||
-        fail "${vm} did not regain AD/DC Locator readiness for ${domain} within 300s"
+        fail "${vm} did not regain AD/DC Locator readiness for ${domain} within 300s; ${last_state}"
 
     ensure_child_dc_time_ready "${vm}"
 
@@ -732,6 +765,7 @@ wait_domain_member_ready() {
     local repair_script
     local output=""
     local marker=""
+    local probe_rc=0
     local last_state="reason=transport"
     local consecutive_time_failures=0
     local time_repair_attempted=0
@@ -741,6 +775,7 @@ wait_domain_member_ready() {
 
     script="$(cat <<POWERSHELL
 \$ErrorActionPreference = 'Stop'
+Write-Output 'KINGDOMS_READINESS_STAGE=member'
 
 try {
     Resolve-DnsName '${dc}' -ErrorAction Stop | Out-Null
@@ -933,12 +968,15 @@ POWERSHELL
         output=""
         marker=""
 
+        probe_rc=0
         if output="$(vagrant_powershell_capture "${vm}" "${script}" "${probe_timeout}")"; then
             marker="$(
                 printf '%s\n' "${output}" |
                     grep -E 'KINGDOMS_MEMBER_(RUNTIME_READY|NOT_READY)\|' |
                     tail -n 1 || true
             )"
+        else
+            probe_rc=$?
         fi
 
         if [[ "${marker}" == KINGDOMS_MEMBER_RUNTIME_READY\|* ]]; then
@@ -948,6 +986,8 @@ POWERSHELL
 
         if [[ "${marker}" == KINGDOMS_MEMBER_NOT_READY\|* ]]; then
             last_state="${marker#KINGDOMS_MEMBER_NOT_READY|}"
+        elif [[ "${GOAD_LAB_PROFILE}" == NORTH ]]; then
+            last_state="$(north_readiness_probe_detail "${probe_rc}" "${output}")"
         else
             last_state="reason=transport"
         fi
