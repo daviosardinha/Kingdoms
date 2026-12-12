@@ -1,0 +1,111 @@
+---
+# Administrative service and standard client-tool readiness only.
+# No directory object enumeration, credential access, or configuration changes.
+- name: NORTH curriculum service readiness
+  hosts: dc01,dc02,srv02,ws01
+  gather_facts: false
+  vars:
+    north_expected:
+      dc01:
+        name: KINGSLANDING
+        domain: sevenkingdoms.local
+      dc02:
+        name: WINTERFELL
+        domain: north.sevenkingdoms.local
+      srv02:
+        name: CASTELBLACK
+        domain: north.sevenkingdoms.local
+      ws01:
+        name: WS01
+        domain: north.sevenkingdoms.local
+  tasks:
+    - name: Confirm guest identity and report ordinary service availability
+      ansible.windows.win_powershell:
+        parameters:
+          ExpectedName: "{{ north_expected[inventory_hostname].name }}"
+          ExpectedDomain: "{{ north_expected[inventory_hostname].domain }}"
+          Node: "{{ inventory_hostname }}"
+        script: |
+          param(
+            [string]$ExpectedName,
+            [string]$ExpectedDomain,
+            [string]$Node
+          )
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine $ExpectedName -or
+              $cs.Domain -ine $ExpectedDomain -or -not $cs.PartOfDomain) {
+            throw 'Unexpected guest identity; refusing further checks.'
+          }
+          $required = @('LanmanServer','Netlogon')
+          if ($Node -in @('dc01','dc02')) {
+            if ($cs.DomainRole -notin @(4,5)) {
+              throw 'Expected a domain controller.'
+            }
+            $required += @('NTDS','DNS','KDC','ADWS')
+          }
+          if ($Node -eq 'dc01') { $required += 'CertSvc' }
+          $services = @(foreach ($name in $required) {
+            $s = Get-Service -Name $name -ErrorAction SilentlyContinue
+            [pscustomobject]@{
+              Name = $name
+              Present = [bool]$s
+              Running = [bool]($s -and $s.Status -eq 'Running')
+            }
+          })
+          $sql = @()
+          if ($Node -eq 'srv02') {
+            $sql = @(Get-Service | Where-Object {
+              $_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*'
+            } | Select-Object Name,@{Name='Running';Expression={$_.Status -eq 'Running'}})
+          }
+          $modules = @(foreach ($name in @('ActiveDirectory','GroupPolicy')) {
+            $m = Get-Module -ListAvailable -Name $name |
+              Sort-Object Version -Descending | Select-Object -First 1
+            [pscustomobject]@{
+              Name = $name
+              Present = [bool]$m
+              Version = if ($m) { $m.Version.ToString() } else { $null }
+            }
+          })
+          $Ansible.Result = @{
+            Host = $env:COMPUTERNAME
+            Domain = $cs.Domain
+            Services = $services
+            SqlEngine = $sql
+            StandardModules = $modules
+          }
+      register: north_service_report
+
+    - name: Print service and standard module availability
+      ansible.builtin.debug:
+        var: north_service_report.result
+
+    - name: Check expected service readiness
+      ansible.builtin.assert:
+        that:
+          - north_service_report.result.Services | rejectattr('Running') | list | length == 0
+          - inventory_hostname != 'srv02' or (north_service_report.result.SqlEngine | selectattr('Running') | list | length > 0)
+        fail_msg: Expected service missing or stopped; see administrative report above.
+
+- name: Kali standard directory client readiness
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Report standard client executable availability
+      ansible.builtin.shell: |
+        for tool in ldapsearch kinit klist dig openssl smbclient; do
+          if command -v "$tool" >/dev/null 2>&1; then
+            printf '%s=AVAILABLE\n' "$tool"
+          else
+            printf '%s=MISSING\n' "$tool"
+          fi
+        done
+      changed_when: false
+      register: north_kali_tools
+
+    - name: Print Kali client readiness
+      ansible.builtin.debug:
+        var: north_kali_tools.stdout_lines
