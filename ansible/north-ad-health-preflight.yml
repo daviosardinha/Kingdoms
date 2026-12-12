@@ -46,14 +46,20 @@
           Write-Output ("REPLICATION_TARGET=" + $dc)
           $partners = @(Get-ADReplicationPartnerMetadata -Target $dc -Scope Server -PartnerType Inbound -Partition '*' -EnumerationServer $dc)
           $failures = @(Get-ADReplicationFailure -Target $dc -Scope Server)
+          # KCC may retain a historical link record after its failure count returns to zero.
+          # Retain all records as evidence; only zero-count records are inactive.
+          $activeFailures = @($failures | Where-Object {
+            $null -eq $_.FailureCount -or $_.FailureCount -ne 0
+          })
           Write-Output ("INBOUND_PARTITION_RELATIONSHIPS=" + $partners.Count)
           $partners | Select-Object Server,Partner,Partition,LastReplicationAttempt,LastReplicationSuccess,LastReplicationResult,ConsecutiveReplicationFailures | Format-List | Out-String | Write-Output
           Write-Output ("REPLICATION_FAILURE_RECORDS=" + $failures.Count)
+          Write-Output ("REPLICATION_ACTIVE_FAILURE_RECORDS=" + $activeFailures.Count)
           $failures | Select-Object Server,Partner,FirstFailureTime,FailureCount,LastError,FailureType | Format-List | Out-String | Write-Output
           $checks += [pscustomobject]@{
             Check = 'Replication'
             Passed = ($summaryRc -eq 0 -and $partners.Count -gt 0 -and
-                      $failures.Count -eq 0 -and
+                      $activeFailures.Count -eq 0 -and
                       @($partners | Where-Object {
                         $_.LastReplicationResult -ne 0 -or $_.ConsecutiveReplicationFailures -ne 0
                       }).Count -eq 0)
