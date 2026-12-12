@@ -47,9 +47,11 @@ def check_target(name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("targets", nargs="*", choices=tuple(TARGETS))
+    parser.add_argument("targets", nargs="*", metavar="TARGET")
     args = parser.parse_args()
     targets = args.targets or list(TARGETS)
+    if any(target not in TARGETS for target in targets):
+        parser.error("unknown NORTH target")
     all_pass = True
     for target in targets:
         passed = check_target(target)
