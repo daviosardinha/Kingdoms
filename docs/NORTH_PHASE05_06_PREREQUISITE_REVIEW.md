@@ -142,3 +142,7 @@ Microsoft references:
 - https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/create-the-key-distribution-services-kds-root-key
 
 No changes to existing guest state, schema, policy, account permissions, service identities, or Notion.
+
+### Operator managed identity preflight (2026-12-12)
+
+Operator screenshot at checkout fbdea5bcf831849ae3a692322d1f1ff0e2f36a83: dc02 and ws01 each ok=2, changed=0, unreachable=0, failed=0. WINTERFELL Server 2019 build 17763 reports no native LAPS module or schema command; WS01 Windows 10 build 19045 reports native LAPS module present. One KDS root key was observed; no key material was reported. Key usability and replication readiness were not checked. The Server 2019 build family supports Windows LAPS with April 11 2023 or later updates per Microsoft; the exact revision and cause of module absence were not established. Do not infer incompatibility or create a duplicate root key. Secure positive examples still require a separately approved isolated deployment and recovery plan. No repeat of this inventory needed. No feature installation or guest changes.
