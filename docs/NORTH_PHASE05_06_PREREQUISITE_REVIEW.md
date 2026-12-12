@@ -1,0 +1,84 @@
+# NORTH Phase 05/06 prerequisite review
+
+## Scope and evidence boundary
+
+Read-only review of existing provisioning and administrative evidence. This document covers all 47 curriculum objective identifiers without asserting that all practical demonstrations are configured. It does not validate exploitable conditions, enumerate attack paths, collect credentials, or change the lab. Existing learner-level acceptance statuses remain unchanged. No Notion updates.
+
+Reviewed preflight branch checkpoint: 52ac5ee853bb988b5607f0f58fb12c4349877c91. The earlier WS01 baseline PR #125 remains a separate workstream; operator reported its syntax and runtime checks passed with zero changes, but native RSAT and the teaching folder are absent. No new workstation work is required by this review.
+
+## Source-level findings
+
+| Source | Finding | Limit |
+|---|---|---|
+| `ad/NORTH/data/inventory` (blob 25d831f08dab8ecc12bbd96ae953ab2c156d1d4b) | Four domain guests assigned; member server and workstation groups populated. | Assignment does not certify runtime access. |
+| Same inventory | ADCS and MSSQL groups populated. | Ordinary role assignments, not evidence of vulnerable configurations. |
+| Same inventory | All three LAPS groups empty; custom certificate template group empty. | No active hosts in these groups; other provisioning routes not comprehensively reviewed. |
+| `ansible/main.yml` (blob 73a07610815638caa601870d80b5334a141b711d) | Imports ordinary domain setup, membership, trust, data, managed service account, LAPS and ADCS playbooks. | Imports alone are not proof that particular data-dependent tasks execute. |
+| `ansible/adcs.yml` (blob d9ae9bcbbeeed95535fb341f0d9d92c288b9f760) | Separate ordinary CA and custom template inventory targets. | Registered templates and published templates are different evidence. |
+| `ansible/laps.yml` (blob 361363d70bb83a7f7088ea708e35c1af5f02dd7e) | Targets LAPS-specific inventory groups. | No active NORTH group assignments in reviewed inventory. |
+
+Earlier operator reports: 15 successful administrative tasks, zero changes/failures/unreachable hosts on the inspected targets; 6/6 standard Kali clients; local inbound replication recovery. See [curriculum acceptance](NORTH_PHASE05_06_CURRICULUM_ACCEPTANCE.md) and [incident record](NORTH_RUNTIME_INCIDENT_2026-12-12.md). KINGSLANDING direct management excluded from that run. No new runtime tests performed for this PR. No upstream commit comparison performed.
+
+## Per-objective educational prerequisite matrix
+
+STANDARD means ordinary AD behavior can be explained without a special fixture; FOUNDATION means ordinary supporting service or policy evidence exists; UNVERIFIED means no independent lesson-specific evidence; ABSENT IN PRIOR INVENTORY means a relevant feature or object was not observed; PARTIAL means limited evidence or pending closing checkpoint. None means a practical PASS.
+
+| ID | Approved objective | Prerequisite status | Evidence or limitation |
+|---|---|---|---|
+| 01 | Introduction to Authenticated Domain Enumeration | STANDARD | Directory infrastructure and prior authentication acceptance. |
+| 02 | NTLM and Kerberos Authentication | FOUNDATION | KDC service running; protocol-specific learner evidence pending. |
+| 03 | LDAP, LDAPS and Global Catalog | FOUNDATION | Directory service running; LDAP, LDAPS and GC interfaces not separately certified. |
+| 04 | LDAP Filters and Active Directory Attributes | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 05 | Domain and Forest Enumeration | STANDARD | Existing parent-child topology documented. |
+| 06 | Domain User Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 07 | Sensitive Information in User Attributes | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 08 | Domain Group Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 09 | Nested Group Membership Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 10 | Privileged Groups and Protected Users | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 11 | UserAccountControl Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 12 | Domain Password Policy and FGPP Enumeration | FOUNDATION | Default policy inspected by operator; no fine-grained policies returned. |
+| 13 | Stale and Inactive Account Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 14 | Tombstone and Deleted Object Enumeration | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 15 | Domain Computer Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 16 | Domain Controller and FSMO Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 17 | Active Directory Integrated DNS Enumeration | STANDARD | DNS service running on inspected DC. |
+| 18 | Organizational Unit Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 19 | Domain Trust Enumeration | STANDARD | Parent-child topology and prior trust acceptance documented. |
+| 20 | SMB Signing and LDAP Security Enumeration | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 21 | Authenticated SMB and RPC Enumeration | FOUNDATION | Server and Netlogon services running; protocol-specific access unverified. |
+| 22 | SMB Share Enumeration | FOUNDATION | SMB service running; lesson-level resource visibility unverified. |
+| 23 | SYSVOL and NETLOGON Enumeration | FOUNDATION | Netlogon service running; lesson-level access unverified. |
+| 24 | Group Policy Preferences (GPP) | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 25 | MSSQL Enumeration | FOUNDATION | SQL role assigned; SQL Express service running. |
+| 26 | Remote Access and Service Enumeration | FOUNDATION | Ordinary domain service availability recorded; access under learner context not certified. |
+| 27 | Local Administrator Enumeration | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 28 | User Session Enumeration | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 29 | Service Account and SPN Enumeration | FOUNDATION | KDC service running; no account-specific review in this assessment. |
+| 30 | AS-REP Roasting Fundamentals | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 31 | Kerberoasting Fundamentals | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 32 | Kerberos Encryption Types | FOUNDATION | KDC service running; encryption-specific evidence not collected. |
+| 33 | Unconstrained Delegation Enumeration | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 34 | Constrained Delegation Enumeration | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 35 | Resource-Based Constrained Delegation Enumeration | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 36 | Machine Account Quota (MAQ) | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 37 | LAPS Enumeration | ABSENT IN PRIOR INVENTORY | All three LAPS groups empty; previous schema inventory did not detect either marker. |
+| 38 | gMSA Enumeration | ABSENT IN PRIOR INVENTORY | Previous administrative count in NORTH child domain was zero. Installer import alone does not establish object presence. |
+| 39 | ACL and ACE Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 40 | Object Ownership and Permission Inheritance | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 41 | AdminSDHolder and Protected Objects | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 42 | Group Policy Object (GPO) Enumeration | STANDARD | Normal directory concept; no special configuration necessary to explain it. |
+| 43 | Directory Replication Permissions | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 44 | Key Credential Link and Shadow Credentials Fundamentals | UNVERIFIED | No independent lesson-specific evidence collected. |
+| 45 | ADCS Enumeration | PARTIAL | CA role assigned; one enterprise registration observed. Runtime CA service not verified. |
+| 46 | Certificate Template Enumeration | PARTIAL | Custom template role group empty; 33 registrations observed. Publication not established. |
+| 47 | Consolidating and Validating Enumeration Results | PARTIAL | Closing lesson/checkpoint requires manual acceptance. |
+
+Totals: 17 STANDARD, 10 FOUNDATION, 15 UNVERIFIED, 2 ABSENT IN PRIOR INVENTORY, 3 PARTIAL. The 47 identifiers were checked for completeness and uniqueness against the existing acceptance document. These classifications are provisional educational assessments, not evidence that 27 lessons have passed.
+
+## Next acceptance decisions
+
+Review the two missing technology prerequisites and the distinction between ordinary behavior and positive teaching examples. Separately decide how deleted-object lifecycle, protected identities and the closing checkpoint should be taught. Use existing administrative records for ordinary service availability instead of repeating successful diagnostics. Review certificate service availability and template publication through the established administrative procedure only if independently required. Keep Windows tooling and lifecycle reliability as separate workstreams.
+
+For the manual course walkthrough, record approved non-sensitive observations and interpretation per objective. Do not equate missing configuration evidence with a confirmed absence or a runtime defect. Full curriculum acceptance is not established by this PR.
+
+No provisioning, guest, router, protection, snapshot, main branch or course changes.
