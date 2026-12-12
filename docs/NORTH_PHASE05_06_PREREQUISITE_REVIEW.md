@@ -82,3 +82,19 @@ Review the two missing technology prerequisites and the distinction between ordi
 For the manual course walkthrough, record approved non-sensitive observations and interpretation per objective. Do not equate missing configuration evidence with a confirmed absence or a runtime defect. Full curriculum acceptance is not established by this PR.
 
 No provisioning, guest, router, protection, snapshot, main branch or course changes.
+
+## Executable administrative validation
+
+The companion playbook `ansible/north-directory-admin-prerequisites.yml` adds new observations on WINTERFELL only, without re-running WS01 baseline work. It checks the expected identity and naming context, ordinary domain and forest metadata, aggregate object counts, standard domain shares, AD-integrated DNS, local directory listeners and aggregate registered certificate publication metadata. No account-specific security properties, secrets, privilege relationships or vulnerability tests are included.
+
+Run from the review branch with the existing NORTH inventory and Ansible configuration:
+
+```bash
+export ANSIBLE_CONFIG="$PWD/ansible/ansible.cfg"
+"$HOME/.goad/.venv/bin/ansible-playbook" -i ad/NORTH/data/inventory -i ad/NORTH/providers/vmware/inventory ansible/north-directory-admin-prerequisites.yml --syntax-check
+"$HOME/.goad/.venv/bin/ansible-playbook" -i ad/NORTH/data/inventory -i ad/NORTH/providers/vmware/inventory ansible/north-directory-admin-prerequisites.yml --limit dc02
+```
+
+Record actual output. OBSERVED means a query returned metadata, not necessarily a positive result. UNVERIFIED means a query failed and is not evidence of absence. A listening local port is not a successful TLS negotiation or learner connection. Published-template references are directory metadata, not evidence of a live CA or enrollment authorization. Successful execution does not constitute a 47-objective practical acceptance test.
+
+No runtime or Ansible syntax execution was available to the repository reviewer; operator validation is pending. Do not merge on the basis of the source review alone.
