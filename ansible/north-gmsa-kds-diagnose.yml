@@ -58,6 +58,16 @@
               TestHResult = $testHResult
             }
           })
+          # Independent directory metadata count; do not request key attributes.
+          $directoryInventory = @{ Status = 'UNVERIFIED'; Count = $null }
+          try {
+            $root = Get-ADRootDSE -Server localhost
+            $base = 'CN=Master Root Keys,CN=Group Key Distribution Service,CN=Services,' + $root.configurationNamingContext
+            $count = @(Get-ADObject -Server localhost -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=msKds-ProvRootKey)' -ErrorAction Stop).Count
+            $directoryInventory = @{ Status = 'OBSERVED'; Count = $count }
+          } catch {
+            $directoryInventory = @{ Status = 'UNVERIFIED'; Count = $null; ErrorType = $_.Exception.GetType().Name }
+          }
           $service = Get-Service -Name KdsSvc -ErrorAction SilentlyContinue
           $events = [ordered]@{ Status = 'UNVERIFIED' }
           try {
@@ -74,6 +84,7 @@
             Host = $env:COMPUTERNAME
             ObservedUtc = $now.ToString('o')
             RootKeyCount = $keys.Count
+            LocalConfigurationPartitionKeyCount = $directoryInventory
             RootKeyHealth = $results
             KdsService = if ($service) { $service.Status.ToString() } else { 'MISSING' }
             KdsEvents = $events
