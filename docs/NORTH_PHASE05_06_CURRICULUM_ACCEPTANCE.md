@@ -179,3 +179,22 @@ Reference material: [GOAD authenticated enumeration notes](https://www.notion.so
 Next administrative priorities: establish the supported Windows module installation method without changing exercise isolation, review existing CA service acceptance evidence, and resolve outstanding normal infrastructure health findings using the established management procedures. Missing technologies and deleted-object lesson evidence remain pending; this record does not authorize or implement new directory permissions or vulnerable configurations.
 
 No changes to the lab, installer, router, snapshots, or Notion are part of this documentation checkpoint. Full practical acceptance remains pending.
+
+
+## Consolidated administrative evidence — 2026-12-12 (post-recovery)
+
+Operator-reported combined service-readiness and feature-inventory execution at 70a0f85: 15 successful tasks across dc02, srv02, ws01 and localhost; zero changed, unreachable or failed tasks. The second play recap is cumulative. DC01 was deliberately excluded from this direct management run; see the runtime incident record for lifecycle and local replication evidence.
+
+| Curriculum area | Evidence status |
+|---|---|
+| Fundamentals and infrastructure (01–05, 15–20) | Foundational AD services, child-domain membership, time and inbound replication recovery documented. Protocol-specific and learner-level coverage remains pending. |
+| Identity and policy (06–14) | Default domain password policy inspected; no fine-grained policies returned. Recycle Bin disabled, which does not establish deleted-object visibility. Lesson-specific evidence remains pending. |
+| Resources and services (21–28) | SMB server and Netlogon services running on inspected guests; SQL Express running on member server. Service presence is not proof of learner authorization. |
+| Kerberos and service-account concepts (29–38) | KDC running; no child-domain gMSA accounts detected; neither LAPS schema marker detected. Other topic-level evidence remains pending. |
+| Directory permissions (39–44) | No new permissions or effective-access evidence collected in this run. |
+| Certificate services (45–46) | One enterprise CA registration and 33 template registrations visible; CA runtime, publication and enrollment behavior unverified. |
+| Review (47) | Evidence consolidation in progress; full practical acceptance remains pending. |
+
+Windows teaching interface: native ActiveDirectory and GroupPolicy modules and both relevant RSAT capabilities are absent on WS01; standalone bundle not inspected. Kali standard tools: 6/6 available. The next administrative priority is reviewing the existing supported teaching-tool installation and determining whether the course must use an existing standalone module or a supported native module installation. No guest changes authorized by this checkpoint.
+
+See [runtime incident and recovery](NORTH_RUNTIME_INCIDENT_2026-12-12.md). Observed WINTERFELL inbound replication and local DCDIAG recovered, but remote strict preflight authorization and lifecycle reliability remain open. No new vulnerability tests, exploitability claims or release certification follow from this run. The existing 47 objective statuses remain unchanged pending lesson-level evidence.
