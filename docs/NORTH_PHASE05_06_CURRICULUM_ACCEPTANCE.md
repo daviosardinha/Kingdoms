@@ -143,3 +143,39 @@ No new infrastructure requirement has been established for the introductory less
 ## Lesson development workflow
 
 Review and write the shared concepts, then validate normal behavior and approved example outputs during lesson development. Avoid a duplicate manual execution cycle before writing. Keep the approved technical titles, explain the difference between authentication and authorization, and record platform-specific limitations. Keep BloodHound in Phase 07. Use the existing installation rather than performing a new deployment for this documentation review.
+
+## Operator evidence and curriculum boundary — 2026-12-12
+
+The operator confirmed the following on the existing NORTH instance. These are administrative observations, not proof of learner access or exploitability.
+
+| Check | Observed result |
+|---|---|
+| WINTERFELL directory, DNS, KDC and ADWS services | Running |
+| CASTELBLACK SQL Express | Running |
+| WS01 domain identity and membership | Confirmed |
+| Standard Kali client tools | 6 of 6 available |
+| Enterprise CA registrations visible from WINTERFELL | 1 |
+| Certificate template registrations | 33; publication and CA service availability not established |
+| Group-managed service accounts in NORTH child domain | 0 |
+| Legacy and Windows LAPS schema markers | Neither detected |
+| AD Recycle Bin | Disabled |
+| WS01 native ActiveDirectory and GroupPolicy modules | Not detected |
+| WS01 native RSAT AD and Group Policy capabilities | NotPresent |
+| WS01 standalone teaching-tool bundle | Unverified |
+| Direct management connection to KINGSLANDING | Timed out; cause not established |
+| Replication | Earlier validator discrepancy unresolved; no new result |
+
+The service readiness run at `c690e47` confirmed three reachable Windows guests and local client availability; DC01 was unreachable. The feature inventory at `c97749e` completed on DC02 and WS01 with zero changes, failures or unreachable hosts. Neither run changes the exercise configuration.
+
+### Course scope
+
+- Phase 05, Read the Ravens: authenticated enumeration from Linux.
+- Phase 06, Walk the Halls: authenticated enumeration from Windows.
+- Phase 07: graph-based identity and relationship analysis.
+- Subsequent domain privilege escalation modules build on the concepts introduced in 05/06; advanced material remains a separate Expert-course planning decision.
+
+Reference material: [GOAD authenticated enumeration notes](https://www.notion.so/30c79e9ad7c980beac23e1bb440a74e9), [CRTP notes](https://www.notion.so/30c79e9ad7c9801b9285cbdbfdd8d9e4), and [CRTE notes](https://www.notion.so/30c79e9ad7c980c28933e21c73f4f769). Keep the existing 47-objective curriculum and distinguish theory, normal-behavior demonstrations, negative results, and separately reviewed practical evidence. Reuse existing provisioning. Do not equate role assignment, schema presence or an installed tool with a successful learner exercise.
+
+Next administrative priorities: establish the supported Windows module installation method without changing exercise isolation, review existing CA service acceptance evidence, and resolve outstanding normal infrastructure health findings using the established management procedures. Missing technologies and deleted-object lesson evidence remain pending; this record does not authorize or implement new directory permissions or vulnerable configurations.
+
+No changes to the lab, installer, router, snapshots, or Notion are part of this documentation checkpoint. Full practical acceptance remains pending.
