@@ -1,0 +1,69 @@
+---
+# Read-only administrative health checks. Invoke from Kali with NORTH inventory.
+- name: NORTH administrative AD health preflight
+  hosts: dc02
+  gather_facts: false
+  any_errors_fatal: true
+
+  tasks:
+    - name: Confirm WINTERFELL identity and collect local AD health evidence
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              $cs.DomainRole -notin 4,5) {
+            throw 'Unexpected target identity; no further checks performed.'
+          }
+
+          Import-Module ActiveDirectory
+          $checks = @()
+          $feature = Get-ADOptionalFeature -Filter 'Name -eq "Recycle Bin Feature"' -Server localhost
+          if (-not $feature) { throw 'Recycle Bin feature metadata not returned.' }
+          Write-Output ("RECYCLE_BIN_ENABLED=" + [bool](@($feature.EnabledScopes).Count))
+          Write-Output '===== DCDIAG ====='
+          $diag = @(& dcdiag.exe /test:Advertising /test:Services /test:DNS /DnsBasic 2>&1)
+          $diagRc = $LASTEXITCODE
+          $diag | ForEach-Object { Write-Output "$_" }
+          $checks += [pscustomobject]@{
+            Check = 'DCDIAG'
+            Passed = ($diagRc -eq 0 -and
+                      -not (($diag -join "`n") -match '(?im)failed test'))
+          }
+
+          Write-Output '===== REPLICATION ====='
+          $summary = @(& repadmin.exe /showrepl localhost 2>&1)
+          $summaryRc = $LASTEXITCODE
+          $summary | ForEach-Object { Write-Output "$_" }
+          $partners = @(Get-ADReplicationPartnerMetadata -Target $env:COMPUTERNAME -Scope Server -PartnerType Inbound)
+          $failures = @(Get-ADReplicationFailure -Target $env:COMPUTERNAME -Scope Server)
+          Write-Output ("INBOUND_PARTNERS=" + $partners.Count)
+          Write-Output ("REPLICATION_FAILURE_RECORDS=" + $failures.Count)
+          $checks += [pscustomobject]@{
+            Check = 'Replication'
+            Passed = ($summaryRc -eq 0 -and $partners.Count -gt 0 -and
+                      $failures.Count -eq 0 -and
+                      @($partners | Where-Object {
+                        $_.LastReplicationResult -ne 0 -or $_.ConsecutiveReplicationFailures -ne 0
+                      }).Count -eq 0)
+          }
+          $Ansible.Result = $checks
+          if (@($checks | Where-Object { -not $_.Passed }).Count -gt 0) {
+            $Ansible.Failed = $true
+          }
+      register: north_health
+      ignore_errors: true
+
+    - name: Report health evidence
+      ansible.builtin.debug:
+        var: north_health
+
+    - name: Require administrative preflight success
+      ansible.builtin.assert:
+        that:
+          - north_health is succeeded
+          - north_health.result is defined
+          - north_health.result | length == 2
+        fail_msg: NORTH administrative health preflight failed; review the evidence above.
