@@ -1,0 +1,83 @@
+---
+# Read-only administrative inventory of the existing NORTH workstation.
+# No software installation, protection changes or exploitability checks.
+- name: NORTH WS01 administrative baseline
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Confirm identity and collect ordinary workstation metadata
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              -not $cs.PartOfDomain) {
+            throw 'Unexpected guest identity; baseline collection stopped.'
+          }
+          $os = Get-CimInstance Win32_OperatingSystem
+          $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
+          if (-not $disk) { throw 'System volume inventory unavailable.' }
+          $report = [ordered]@{
+            Host = $env:COMPUTERNAME
+            Domain = $cs.Domain
+            ObservedUtc = [DateTime]::UtcNow.ToString('o')
+            Windows = @{
+              Caption = $os.Caption
+              Edition = $cv.EditionID
+              Version = $os.Version
+              Build = $os.BuildNumber
+              UBR = $cv.UBR
+              DisplayVersion = $cv.DisplayVersion
+              Architecture = $os.OSArchitecture
+            }
+            SystemVolume = @{
+              TotalBytes = $disk.Size
+              FreeBytes = $disk.FreeSpace
+            }
+            TeachingFolderExists = (Test-Path -LiteralPath 'C:\Kingdoms\Tools' -PathType Container)
+            ResetIdentifier = 'UNVERIFIED: requires operator baseline record'
+            MatchingFoDMedia = 'UNVERIFIED: requires authorized source and build compatibility evidence'
+          }
+          try {
+            $caps = @(
+              'Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0',
+              'Rsat.GroupPolicy.Management.Tools~~~~0.0.1.0'
+            )
+            $report.NativeRSAT = @(foreach ($name in $caps) {
+              $cap = Get-WindowsCapability -Online -Name $name
+              if (-not $cap) { throw 'Expected capability metadata unavailable.' }
+              [pscustomobject]@{ Name = $cap.Name; State = $cap.State.ToString() }
+            })
+            $report.NativeRSATStatus = 'OBSERVED'
+          } catch {
+            $report.NativeRSATStatus = 'UNVERIFIED'
+          }
+          try {
+            $report.StandardModules = @(Get-Module -ListAvailable -Name ActiveDirectory,GroupPolicy |
+              Select-Object Name,@{Name='Version';Expression={$_.Version.ToString()}})
+            $report.StandardModuleStatus = 'OBSERVED'
+          } catch {
+            $report.StandardModuleStatus = 'UNVERIFIED'
+          }
+          try {
+            $report.Defender = Get-MpComputerStatus |
+              Select-Object AMRunningMode,AntivirusEnabled,RealTimeProtectionEnabled,AMProductVersion,AMEngineVersion,AntivirusSignatureVersion,IsTamperProtected
+            $report.DefenderStatus = 'OBSERVED'
+          } catch {
+            $report.DefenderStatus = 'UNVERIFIED'
+          }
+          try {
+            $report.OpticalDevices = @(Get-CimInstance Win32_CDROMDrive |
+              Select-Object Drive,MediaLoaded,VolumeName)
+            $report.OpticalDeviceStatus = 'OBSERVED'
+          } catch {
+            $report.OpticalDeviceStatus = 'UNVERIFIED'
+          }
+          $Ansible.Result = $report
+      register: north_ws01_baseline
+    - name: Print observed workstation baseline
+      ansible.builtin.debug:
+        var: north_ws01_baseline.result
