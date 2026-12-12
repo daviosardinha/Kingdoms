@@ -641,11 +641,12 @@ north_readiness_probe_detail() {
     local rc="$1"
     local output="$2"
     local stage
-    stage="$(printf '%s\n' "${output}" | grep -E '^KINGDOMS_READINESS_STAGE=(services|shares|directory|dns|locator|member)$' | tail -n 1 || true)"
+    stage="$(printf '%s\n' "${output}" | tr -d '\r' | grep -E '^KINGDOMS_READINESS_STAGE=(services|shares|directory|dns|locator|member)$' | tail -n 1 || true)"
+    stage="${stage#*=}"
     if [[ "${rc}" == 124 || "${rc}" == 137 ]]; then
-        printf 'reason=probe_timeout|rc=%s|stage=%s' "${rc}" "${stage#*=}"
+        printf 'reason=probe_timeout|rc=%s|stage=%s' "${rc}" "${stage:-unobserved}"
     elif [[ -n "${stage}" ]]; then
-        printf 'reason=guest_probe_incomplete|rc=%s|stage=%s' "${rc}" "${stage#*=}"
+        printf 'reason=guest_probe_incomplete|rc=%s|stage=%s' "${rc}" "${stage}"
     elif [[ "${rc}" != 0 ]]; then
         printf 'reason=communicator_or_guest_exit|rc=%s|stage=unobserved' "${rc}"
     else
