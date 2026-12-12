@@ -1,0 +1,33 @@
+---
+# Read-only forest root KDS metadata check via the existing admin transport.
+- name: Confirm forest root KDS prerequisite
+  hosts: dc01
+  gather_facts: false
+  tasks:
+    - name: Confirm KINGSLANDING identity and count root key registrations
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'KINGSLANDING' -or
+              $cs.Domain -ine 'sevenkingdoms.local' -or
+              $cs.DomainRole -notin @(4,5)) {
+            throw 'Unexpected target identity.'
+          }
+          Import-Module ActiveDirectory
+          $root = Get-ADRootDSE -Server localhost
+          if ($root.configurationNamingContext -ine 'CN=Configuration,DC=sevenkingdoms,DC=local') {
+            throw 'Unexpected forest configuration partition.'
+          }
+          $base = 'CN=Master Root Keys,CN=Group Key Distribution Service,CN=Services,' + $root.configurationNamingContext
+          $count = @(Get-ADObject -Server localhost -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=msKds-ProvRootKey)' -ErrorAction Stop).Count
+          $Ansible.Result = @{
+            Host = $env:COMPUTERNAME
+            ObservedUtc = [DateTime]::UtcNow.ToString('o')
+            LocalConfigurationPartitionKeyCount = $count
+          }
+      register: north_root_kds
+    - name: Report forest root metadata count
+      ansible.builtin.debug:
+        var: north_root_kds.result
