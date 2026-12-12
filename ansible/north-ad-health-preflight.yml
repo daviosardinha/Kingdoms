@@ -57,7 +57,8 @@
           Write-Output ("REPLICATION_ACTIVE_FAILURE_RECORDS=" + $activeFailures.Count)
           $failures | Select-Object Server,Partner,FirstFailureTime,FailureCount,LastError,FailureType | Format-List | Out-String | Write-Output
           # Validate all four expected inbound naming contexts, including ForestDnsZones.
-          $summaryText = $summary -join "`n"
+          # Native output can contain blank lines between every record field.
+          $summaryText = ($summary | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) -join "`n"
           $expectedNCs = @(
             'CN=Configuration,DC=sevenkingdoms,DC=local'
             'CN=Schema,CN=Configuration,DC=sevenkingdoms,DC=local'
