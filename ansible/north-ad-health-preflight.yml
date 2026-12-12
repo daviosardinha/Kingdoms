@@ -37,10 +37,15 @@
           $summary = @(& repadmin.exe /showrepl localhost 2>&1)
           $summaryRc = $LASTEXITCODE
           $summary | ForEach-Object { Write-Output "$_" }
-          $partners = @(Get-ADReplicationPartnerMetadata -Target $env:COMPUTERNAME -Scope Server -PartnerType Inbound)
-          $failures = @(Get-ADReplicationFailure -Target $env:COMPUTERNAME -Scope Server)
-          Write-Output ("INBOUND_PARTNERS=" + $partners.Count)
+          $dc = (Get-ADDomainController -Identity $env:COMPUTERNAME -Server localhost).HostName
+          Write-Output ("DC_UTC=" + [DateTime]::UtcNow.ToString('o'))
+          Write-Output ("REPLICATION_TARGET=" + $dc)
+          $partners = @(Get-ADReplicationPartnerMetadata -Target $dc -Scope Server -PartnerType Inbound -Partition '*' -EnumerationServer $dc)
+          $failures = @(Get-ADReplicationFailure -Target $dc -Scope Server -EnumerationServer $dc)
+          Write-Output ("INBOUND_PARTITION_RELATIONSHIPS=" + $partners.Count)
+          $partners | Select-Object Server,Partner,Partition,LastReplicationAttempt,LastReplicationSuccess,LastReplicationResult,ConsecutiveReplicationFailures | Format-List | Out-String | Write-Output
           Write-Output ("REPLICATION_FAILURE_RECORDS=" + $failures.Count)
+          $failures | Select-Object Server,Partner,FirstFailureTime,FailureCount,LastError,FailureType | Format-List | Out-String | Write-Output
           $checks += [pscustomobject]@{
             Check = 'Replication'
             Passed = ($summaryRc -eq 0 -and $partners.Count -gt 0 -and
