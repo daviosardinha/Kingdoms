@@ -44,7 +44,7 @@
           if ($collision.Count -ne 0) {
             throw 'Example names already exist. Refusing to modify existing objects.'
           }
-          $computer = Get-ADComputer -Identity CASTELBLACK -Server localhost
+          $computer = Get-ADComputer -Identity CASTELBLACK -Server localhost -Properties PrimaryGroupID
           if ($computer.DNSHostName -ine 'castelblack.north.sevenkingdoms.local' -or
               $computer.PrimaryGroupID -ne 515 -or -not $computer.Enabled) {
             throw 'Expected enabled member computer not confirmed.'
