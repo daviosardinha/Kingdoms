@@ -56,13 +56,96 @@
           Write-Output ("REPLICATION_FAILURE_RECORDS=" + $failures.Count)
           Write-Output ("REPLICATION_ACTIVE_FAILURE_RECORDS=" + $activeFailures.Count)
           $failures | Select-Object Server,Partner,FirstFailureTime,FailureCount,LastError,FailureType | Format-List | Out-String | Write-Output
+          # Validate every expected inbound naming context, including ForestDnsZones
+          # (which the AD metadata cmdlet did not return in the observed environment).
+          $summaryText = $summary -join "`n"
+          $expectedNCs = @(
+            'CN=Configuration,DC=sevenkingdoms,DC=local'
+            'CN=Schema,CN=Configuration,DC=sevenkingdoms,DC=local'
+            'DC=ForestDnsZones,DC=sevenkingdoms,DC=local'
+            'DC=sevenkingdoms,DC=local'
+          )
+          $missingOrFailedNCs = @($expectedNCs | Where-Object {
+            $pattern = '(?im)^[ \t]*' + [regex]::Escape($_) +
+              '[ \t]*\r?\n[ \t]*[^\r\n]+\\KINGSLANDING via RPC[ \t]*\r?\n' +
+              '[ \t]*DSA object GUID:[^\r\n]+\r?\n' +
+              '[ \t]*Last attempt @[^\r\n]+ was successful\.[ \t]*\r?
+          $Ansible.Result = $checks
+          if (@($checks | Where-Object { -not $_.Passed }).Count -gt 0) {
+            $Ansible.Failed = $true
+          }
+      register: north_health
+      ignore_errors: true
+
+    - name: Report health evidence
+      ansible.builtin.debug:
+        var: north_health
+
+    - name: Require administrative preflight success
+      ansible.builtin.assert:
+        that:
+          - north_health is succeeded
+          - north_health.result is defined
+          - north_health.result | length == 2
+        fail_msg: NORTH administrative health preflight failed; review the evidence above.
+
+            $summaryText -notmatch $pattern
+          })
+          $attempts = @($summary | Where-Object { "$_" -match '^\s*Last attempt @' })
+          $badAttempts = @($attempts | Where-Object { "$_" -notmatch 'was successful\.\s*
+          $Ansible.Result = $checks
+          if (@($checks | Where-Object { -not $_.Passed }).Count -gt 0) {
+            $Ansible.Failed = $true
+          }
+      register: north_health
+      ignore_errors: true
+
+    - name: Report health evidence
+      ansible.builtin.debug:
+        var: north_health
+
+    - name: Require administrative preflight success
+      ansible.builtin.assert:
+        that:
+          - north_health is succeeded
+          - north_health.result is defined
+          - north_health.result | length == 2
+        fail_msg: NORTH administrative health preflight failed; review the evidence above.
+ })
+          $badPartners = @($partners | Where-Object {
+            $null -eq $_.LastReplicationResult -or
+            $null -eq $_.ConsecutiveReplicationFailures -or
+            $_.LastReplicationResult -ne 0 -or $_.ConsecutiveReplicationFailures -ne 0
+          })
+          Write-Output ("REPADMIN_SHOWREPL_RC=" + $summaryRc)
+          Write-Output ("EXPECTED_INBOUND_PARTITIONS=" + $expectedNCs.Count)
+          Write-Output ("MISSING_OR_FAILED_PARTITIONS=" + $missingOrFailedNCs.Count)
+          $missingOrFailedNCs | ForEach-Object { Write-Output "MISSING_OR_FAILED_NC=$_" }
+          Write-Output ("FAILED_OR_UNCONFIRMED_ATTEMPTS=" + $badAttempts.Count)
+          Write-Output ("FAILED_METADATA_RELATIONSHIPS=" + $badPartners.Count)
+
+          # An independent native replication test is required in addition to
+          # explicit per-partition evidence and zero active failure records.
+          Write-Output '===== DCDIAG REPLICATIONS ====='
+          $replDiag = @(& dcdiag.exe /test:Replications 2>&1)
+          $replDiagRc = $LASTEXITCODE
+          $replDiag | ForEach-Object { Write-Output "$_" }
+          $replDiagText = $replDiag -join "`n"
+          $replDiagPassed = ($replDiagRc -eq 0 -and
+                             $replDiagText -match '(?im)\bWINTERFELL passed test Replications\b' -and
+                             $replDiagText -notmatch '(?im)failed test')
+          Write-Output ("DCDIAG_REPLICATIONS_RC=" + $replDiagRc)
+          # Permit the observed generic rc=1 only for a retained, inactive
+          # failure record and only when every independent check passes.
+          $summaryStatusValid = ($summaryRc -eq 0 -or
+            ($summaryRc -eq 1 -and $failures.Count -gt 0 -and $activeFailures.Count -eq 0))
           $checks += [pscustomobject]@{
             Check = 'Replication'
-            Passed = ($summaryRc -eq 0 -and $partners.Count -gt 0 -and
-                      $activeFailures.Count -eq 0 -and
-                      @($partners | Where-Object {
-                        $_.LastReplicationResult -ne 0 -or $_.ConsecutiveReplicationFailures -ne 0
-                      }).Count -eq 0)
+            Passed = ($summaryStatusValid -and $replDiagPassed -and
+                      $attempts.Count -ge $expectedNCs.Count -and
+                      $missingOrFailedNCs.Count -eq 0 -and $badAttempts.Count -eq 0 -and
+                      $partners.Count -gt 0 -and $badPartners.Count -eq 0 -and
+                      $activeFailures.Count -eq 0)
           }
           $Ansible.Result = $checks
           if (@($checks | Where-Object { -not $_.Passed }).Count -gt 0) {
