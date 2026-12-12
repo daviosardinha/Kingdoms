@@ -146,3 +146,13 @@ No changes to existing guest state, schema, policy, account permissions, service
 ### Operator managed identity preflight (2026-12-12)
 
 Operator screenshot at checkout fbdea5bcf831849ae3a692322d1f1ff0e2f36a83: dc02 and ws01 each ok=2, changed=0, unreachable=0, failed=0. WINTERFELL Server 2019 build 17763 reports no native LAPS module or schema command; WS01 Windows 10 build 19045 reports native LAPS module present. One KDS root key was observed; no key material was reported. Key usability and replication readiness were not checked. The Server 2019 build family supports Windows LAPS with April 11 2023 or later updates per Microsoft; the exact revision and cause of module absence were not established. Do not infer incompatibility or create a duplicate root key. Secure positive examples still require a separately approved isolated deployment and recovery plan. No repeat of this inventory needed. No feature installation or guest changes.
+
+### Independent gMSA example implementation (Topic 38)
+
+Added `ansible/north-gmsa-secure-example-pilot.yml`, a standalone, opt-in staging playbook not imported by the installer. It creates a new disabled gMSA and a dedicated host authorization group containing only the expected member server computer. No service is installed, no elevated group membership is granted, and no existing identity is modified. No root key is created. The account is not a functional service demonstration until separately approved activation and service validation.
+
+Before any write, the playbook requires explicit independent-pilot confirmation, the independently verified existing and pilot domain SIDs (which must differ), correct target identity, a matching pilot domain SID, an existing KDS root key, no object name collisions, and the expected enabled member computer. These safeguards depend on accurate operator-supplied instance identification; they do not prove network isolation or backup readiness. A new independently installed pilot, verified network separation and recovery plan are required. The current running NORTH is not the deployment target. Do not execute live until those conditions are met.
+
+The staging operation is deliberately single-use and refuses existing example names; a partial failure may leave newly created objects. Review such state on the independent pilot rather than automatically deleting or overwriting anything. Syntax and runtime tests have not been performed by the repository reviewer. LAPS remains unchanged. This is a secure ordinary account example, not a vulnerability fixture or practical attack acceptance.
+
+Reference: https://learn.microsoft.com/en-us/windows-server/security/group-managed-service-accounts/getting-started-with-group-managed-service-accounts
