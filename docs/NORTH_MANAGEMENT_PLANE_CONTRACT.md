@@ -67,3 +67,15 @@ Reviewer executed all eight unit tests in an isolated local container against ex
 ## Remaining architectural decision
 
 The unchanged current attachments and provisioning path do not provide the requested independent, permanent Windows management plane. An additive, separately authenticated NORTH-only management endpoint design is preferable to broadening student-network forwarding. Keep the existing exercise NICs, domain/DNS addresses, isolation policy and lifecycle behavior intact. Any additional administrative interface or transport requires a separately reviewed migration and recovery plan, including isolation from compromised exercise guests and other instances. Do not equate adding a host-only NIC with creating an independent security boundary. Existing Modules 00–04 remain the regression baseline. No live management configuration is authorized by the offline test result. Avoid further direct student-side administrative runs and repeating known unreachable WinRM checks. The curriculum PR remains independent.
+
+## Approved VMware out-of-band exception
+
+The operator approved using VMware out-of-band guest administration instead of requiring Windows operations to traverse vmnet99. Keep vmnet99 router management and all existing NORTH guest networking and lifecycle unchanged. This exception is host-local, not a student-network or NAT fallback. Do not treat it as authorization to expose general remote guest execution to learners or other instances.
+
+Added `scripts/north-kds-oob-readonly.py` as a fixed-purpose administrative validation for KINGSLANDING. It checks the existing NORTH ownership using the established verifier, exercise-mode marker, exact registered running VMX and VMware Tools status. It requires authorized guest authentication and collects only expected identity, time and the count of KDS root-key registrations from the local Configuration partition. The report is written to a unique temporary guest file and removed after retrieval; a cleanup failure is explicitly reported. No root key, AD object, route, firewall, NAT or service configuration changes. There is no arbitrary guest-command parameter.
+
+The Workstation vmrun guest login takes the password as a process argument. The helper prompts locally, does not persist or print credentials, and explicitly warns that local processes with sufficient access can inspect command arguments. Use only a lab-only authorized account on a trusted host; never reuse production credentials. Do not run if this exposure is unacceptable. No automatic guest credential discovery or extraction. Guest Tools and valid credentials are prerequisites.
+
+Run from the existing checkout without changing its branch, using the current verified provider path and fetched PR source. The helper is not integrated into provisioning or lifecycle. Source committed; syntax and live execution have not been independently tested. A successful count does not itself establish forest replication health, authorize KDS initialization, or validate Modules 00–04. No live operations performed by the reviewer.
+
+Reference: VMware Workstation vmrun guest-operation command reference.
