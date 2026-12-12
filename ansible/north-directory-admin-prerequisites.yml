@@ -1,0 +1,124 @@
+---
+# Read-only administrative service and directory inventory.
+# Reports ordinary feature presence and aggregate metadata, never credentials,
+# account-specific permissions, security weaknesses, or exploitability.
+- name: NORTH directory administrative prerequisite evidence
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Confirm WINTERFELL identity and collect ordinary directory metadata
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              -not $cs.PartOfDomain -or $cs.DomainRole -notin @(4,5)) {
+            throw 'Unexpected guest identity; refusing directory checks.'
+          }
+          Import-Module ActiveDirectory -ErrorAction Stop
+          $root = Get-ADRootDSE -Server localhost
+          if ($root.defaultNamingContext -ine 'DC=north,DC=sevenkingdoms,DC=local') {
+            throw 'Unexpected directory naming context.'
+          }
+          function Observe {
+            param([scriptblock]$Query)
+            try {
+              $value = & $Query
+              return [ordered]@{ Status = 'OBSERVED'; Value = $value }
+            } catch {
+              return [ordered]@{
+                Status = 'UNVERIFIED'
+                ErrorType = $_.Exception.GetType().Name
+              }
+            }
+          }
+          $report = [ordered]@{
+            Host = $env:COMPUTERNAME
+            ObservedUtc = [DateTime]::UtcNow.ToString('o')
+            EvidenceScope = 'Local administrative metadata only'
+          }
+          $report.DirectoryContext = Observe {
+            $domain = Get-ADDomain -Server localhost
+            [ordered]@{
+              DomainMatches = ($domain.DNSRoot -ieq 'north.sevenkingdoms.local')
+              DomainMode = $domain.DomainMode.ToString()
+              GlobalCatalogReady = ([string]$root.isGlobalCatalogReady -ieq 'TRUE')
+              NamingContextCount = @($root.namingContexts).Count
+              PdcRoleAssigned = [bool]$domain.PDCEmulator
+              RidRoleAssigned = [bool]$domain.RIDMaster
+              InfrastructureRoleAssigned = [bool]$domain.InfrastructureMaster
+            }
+          }
+          $report.ForestContext = Observe {
+            $forest = Get-ADForest -Server localhost
+            [ordered]@{
+              ForestMode = $forest.ForestMode.ToString()
+              DomainCount = @($forest.Domains).Count
+              SchemaRoleAssigned = [bool]$forest.SchemaMaster
+              NamingRoleAssigned = [bool]$forest.DomainNamingMaster
+            }
+          }
+          $report.UserCount = Observe {
+            @(Get-ADUser -Filter * -Server localhost -ResultSetSize $null).Count
+          }
+          $report.GroupCount = Observe {
+            @(Get-ADGroup -Filter * -Server localhost -ResultSetSize $null).Count
+          }
+          $report.ComputerCount = Observe {
+            @(Get-ADComputer -Filter * -Server localhost -ResultSetSize $null).Count
+          }
+          $report.OrganizationalUnitCount = Observe {
+            @(Get-ADOrganizationalUnit -Filter * -Server localhost -ResultSetSize $null).Count
+          }
+          $report.GroupPolicyCount = Observe {
+            $base = 'CN=Policies,CN=System,' + $root.defaultNamingContext
+            @(Get-ADObject -Server localhost -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=groupPolicyContainer)').Count
+          }
+          $report.StandardDomainShares = Observe {
+            $shares = @(Get-SmbShare)
+            [ordered]@{
+              SYSVOL = [bool]($shares | Where-Object Name -eq 'SYSVOL')
+              NETLOGON = [bool]($shares | Where-Object Name -eq 'NETLOGON')
+            }
+          }
+          $report.DirectoryDns = Observe {
+            $zone = Get-DnsServerZone -Name 'north.sevenkingdoms.local'
+            [ordered]@{
+              Present = [bool]$zone
+              ADIntegrated = [bool]$zone.IsDsIntegrated
+            }
+          }
+          $report.LocalDirectoryListeners = Observe {
+            $ports = @(Get-NetTCPConnection -State Listen |
+              Select-Object -ExpandProperty LocalPort -Unique)
+            [ordered]@{
+              LDAP = ($ports -contains 389)
+              LDAPS = ($ports -contains 636)
+              GlobalCatalog = ($ports -contains 3268)
+              GlobalCatalogTLS = ($ports -contains 3269)
+            }
+          }
+          $report.CertificatePublicationMetadata = Observe {
+            $base = 'CN=Enrollment Services,CN=Public Key Services,CN=Services,' + $root.configurationNamingContext
+            $cas = @(Get-ADObject -Server localhost -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=pKIEnrollmentService)' -Properties certificateTemplates)
+            $registeredReferences = @(
+              foreach ($ca in $cas) {
+                foreach ($template in $ca.certificateTemplates) {
+                  if ($template) { $template }
+                }
+              }
+            )
+            [ordered]@{
+              RegisteredAuthorityCount = $cas.Count
+              PublishedTemplateReferenceCount = $registeredReferences.Count
+              UniquePublishedTemplateReferenceCount = @($registeredReferences | Sort-Object -Unique).Count
+              RuntimeCAService = 'UNVERIFIED: not contacted'
+            }
+          }
+          $Ansible.Result = $report
+      register: north_directory_metadata
+    - name: Print ordinary directory prerequisite observations
+      ansible.builtin.debug:
+        var: north_directory_metadata.result
