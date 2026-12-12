@@ -1,0 +1,81 @@
+---
+# Administrative feature inventory only. No account secrets, ACL changes,
+# service changes, network changes, or operations against the parent DC.
+- name: NORTH directory feature inventory
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Confirm WINTERFELL identity and report feature presence
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              $cs.DomainRole -notin @(4,5)) {
+            throw 'Unexpected target identity; no directory queries performed.'
+          }
+          Import-Module ActiveDirectory
+          $root = Get-ADRootDSE -Server localhost
+          $features = [ordered]@{}
+          try {
+            $f = Get-ADOptionalFeature -Filter 'Name -eq "Recycle Bin Feature"' -Server localhost
+            if (-not $f) { throw 'Feature metadata unavailable' }
+            $features.RecycleBinEnabled = [bool](@($f.EnabledScopes).Count)
+          } catch { $features.RecycleBinStatus = 'UNVERIFIED'; $features.RecycleBinError = $_.Exception.Message }
+          try {
+            $base = 'CN=Enrollment Services,CN=Public Key Services,CN=Services,' + $root.configurationNamingContext
+            $features.EnterpriseCARegistrations = @(Get-ADObject -Server localhost -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=pKIEnrollmentService)').Count
+          } catch { $features.EnterpriseCAStatus = 'UNVERIFIED'; $features.EnterpriseCAError = $_.Exception.Message }
+          try {
+            $base = 'CN=Certificate Templates,CN=Public Key Services,CN=Services,' + $root.configurationNamingContext
+            $features.TemplateRegistrations = @(Get-ADObject -Server localhost -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=pKICertificateTemplate)').Count
+          } catch { $features.TemplateStatus = 'UNVERIFIED'; $features.TemplateError = $_.Exception.Message }
+          try {
+            $features.GroupManagedServiceAccountCount = @(Get-ADObject -Server localhost -SearchBase $root.defaultNamingContext -LDAPFilter '(objectClass=msDS-GroupManagedServiceAccount)').Count
+          } catch { $features.GroupManagedServiceAccountStatus = 'UNVERIFIED'; $features.GroupManagedServiceAccountError = $_.Exception.Message }
+          try {
+            $features.LegacyLapsSchemaPresent = (@(Get-ADObject -Server localhost -SearchBase $root.schemaNamingContext -LDAPFilter '(lDAPDisplayName=ms-Mcs-AdmPwd)').Count -gt 0)
+            $features.WindowsLapsSchemaPresent = (@(Get-ADObject -Server localhost -SearchBase $root.schemaNamingContext -LDAPFilter '(lDAPDisplayName=msLAPS-Password)').Count -gt 0)
+          } catch { $features.LapsSchemaStatus = 'UNVERIFIED'; $features.LapsSchemaError = $_.Exception.Message }
+          $Ansible.Result = $features
+      register: north_features
+
+    - name: Display administrative feature inventory
+      ansible.builtin.debug:
+        var: north_features.result
+
+- name: NORTH workstation standard module inventory
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Confirm WS01 identity and check native RSAT installation
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WS01' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              -not $cs.PartOfDomain) {
+            throw 'Unexpected workstation identity; no further checks performed.'
+          }
+          $report = [ordered]@{
+            ActiveDirectoryModule = [bool](Get-Module -ListAvailable -Name ActiveDirectory)
+            GroupPolicyModule = [bool](Get-Module -ListAvailable -Name GroupPolicy)
+          }
+          try {
+            $caps = @(Get-WindowsCapability -Online | Where-Object {
+              $_.Name -like 'Rsat.ActiveDirectory.DS-LDS.Tools*' -or
+              $_.Name -like 'Rsat.GroupPolicy.Management.Tools*'
+            } | Select-Object Name,@{Name='State';Expression={$_.State.ToString()}})
+            $report.NativeRSATCapabilities = $caps
+          } catch { $report.NativeRSATStatus = 'UNVERIFIED'; $report.NativeRSATError = $_.Exception.Message }
+          $report.StandaloneToolBundle = 'UNVERIFIED: not searched or loaded'
+          $Ansible.Result = $report
+      register: north_rsat
+
+    - name: Display workstation module inventory
+      ansible.builtin.debug:
+        var: north_rsat.result
