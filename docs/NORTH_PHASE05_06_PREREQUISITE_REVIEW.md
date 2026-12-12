@@ -122,3 +122,23 @@ Observation timestamp: 2026-12-12T20:23:39.0208289Z.
 The earlier prerequisite table is a historical assessment; the results above supersede the corresponding administrative unknowns. Counts are not evidence of particular account properties, permissions or vulnerable relationships. Local listeners do not establish end-to-end TLS or learner access. Certificate publication metadata does not establish CA runtime service health or enrollment authorization. No additional vulnerability validation or practical acceptance is claimed.
 
 Administrative validation of this playbook is complete; no need to rerun it solely to gather the same evidence. Full curriculum acceptance remains pending. No changes to the running lab, Notion or main.
+
+## Topics 37 and 38: proposed secure positive examples
+
+The earlier inventory reported neither LAPS schema marker and zero gMSAs in the child domain. The existing managed-service-account playbook targets DC and member groups; the LAPS playbook targets empty LAPS groups. Do not enable the inherited LAPS playbook merely to demonstrate the feature: its declared workflow includes displaying passwords, which is not appropriate for this administrative example.
+
+Proposed approach (not yet a deployment decision):
+- Native Windows LAPS, scoped to a dedicated demonstration workstation policy, encrypted AD backup, restricted authorized password access. Confirm OS support and native module availability. Schema extension is forest-wide and needs an approved forest recovery plan; test on an independent fresh instance first.
+- A standard least-privilege gMSA for a dedicated demonstration service, restricted to an explicitly authorized server group. Preserve existing service identities and privileges. Confirm existing KDS root-key inventory before planning any key creation; observe normal replication requirements.
+- Demonstrate ordinary feature metadata and authorized versus unauthorized access using sanitized results, without disclosing passwords, key material or modifying security protections.
+
+The confirmed Windows Server 2016 functional levels meet the documented Windows LAPS encryption and gMSA functional-level prerequisites. Actual operating-system capability, KDS readiness and deployment acceptance remain separate checks.
+
+`ansible/north-managed-identity-preflight.yml` is a narrowly scoped, read-only check on WINTERFELL and WS01 for native LAPS module availability and KDS root-key count (no key material returned). Syntax and execution are pending operator validation. It does not configure either feature. No need to repeat the previous directory inventory.
+
+Microsoft references:
+- https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-scenarios-windows-server-active-directory
+- https://learn.microsoft.com/en-us/windows-server/security/group-managed-service-accounts/getting-started-with-group-managed-service-accounts
+- https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/create-the-key-distribution-services-kds-root-key
+
+No changes to existing guest state, schema, policy, account permissions, service identities, or Notion.
