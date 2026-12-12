@@ -1,0 +1,97 @@
+---
+# Read-only diagnosis of ordinary KDS readiness and failed example staging.
+# No key bytes, identifiers, event messages or managed passwords are returned.
+- name: Diagnose NORTH managed service account creation failure
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Confirm target and observe KDS readiness
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              $cs.DomainRole -notin @(4,5)) {
+            throw 'Unexpected target identity.'
+          }
+          Import-Module ActiveDirectory
+          Import-Module Kds
+          $now = [DateTime]::UtcNow
+          # The native cmdlet can emit a generic List as one pipeline item.
+          $raw = Get-KdsRootKey -ErrorAction Stop
+          $keys = @(foreach ($item in $raw) {
+            if ($null -eq $item) { continue }
+            if ($item -is [System.Collections.IList]) {
+              foreach ($entry in $item) { if ($null -ne $entry) { $entry } }
+            } else { $item }
+          })
+          $results = @(foreach ($key in $keys) {
+            $test = 'UNVERIFIED'
+            $testErrorType = $null
+            $testErrorCategory = $null
+            $testHResult = $null
+            $hasId = ($null -ne $key.PSObject.Properties['KeyId'] -and $null -ne $key.KeyId)
+            $effective = $null
+            if ($null -ne $key.PSObject.Properties['EffectiveTime'] -and $null -ne $key.EffectiveTime) {
+              try { $effective = ([datetime]$key.EffectiveTime).ToUniversalTime() } catch {}
+            }
+            try {
+              if (-not $hasId) { throw 'Root key identifier property unavailable.' }
+              $valid = Test-KdsRootKey -KeyId $key.KeyId -ErrorAction Stop
+              if ($valid -eq $true) { $test = 'PASS' } else { $test = 'FAIL' }
+            } catch {
+              $test = 'ERROR'
+              $testErrorType = $_.Exception.GetType().Name
+              $testErrorCategory = $_.CategoryInfo.Category.ToString()
+              $testHResult = $_.Exception.HResult
+            }
+            @{
+              IdentifierPropertyPresent = $hasId
+              FormatValid = if ($null -ne $key.PSObject.Properties['IsFormatValid']) { $key.IsFormatValid } else { $null }
+              EffectiveUtc = if ($null -ne $effective) { $effective.ToString('o') } else { $null }
+              EffectiveTimeReached = if ($null -ne $effective) { $effective -le $now } else { $null }
+              ConfigurationTest = $test
+              TestErrorType = $testErrorType
+              TestErrorCategory = $testErrorCategory
+              TestHResult = $testHResult
+            }
+          })
+          # Independent directory metadata count; do not request key attributes.
+          $directoryInventory = @{ Status = 'UNVERIFIED'; Count = $null }
+          try {
+            $root = Get-ADRootDSE -Server localhost
+            $base = 'CN=Master Root Keys,CN=Group Key Distribution Service,CN=Services,' + $root.configurationNamingContext
+            $count = @(Get-ADObject -Server localhost -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=msKds-ProvRootKey)' -ErrorAction Stop).Count
+            $directoryInventory = @{ Status = 'OBSERVED'; Count = $count }
+          } catch {
+            $directoryInventory = @{ Status = 'UNVERIFIED'; Count = $null; ErrorType = $_.Exception.GetType().Name }
+          }
+          $service = Get-Service -Name KdsSvc -ErrorAction SilentlyContinue
+          $events = [ordered]@{ Status = 'UNVERIFIED' }
+          try {
+            $log = Get-WinEvent -ListLog 'Microsoft-Windows-KdsSvc/Operational' -ErrorAction Stop
+            $events = [ordered]@{ Status = 'OBSERVED'; Enabled = $log.IsEnabled; Recent = @() }
+            if ($log.IsEnabled -and $log.RecordCount -gt 0) {
+              $events.Recent = @(Get-WinEvent -LogName $log.LogName -MaxEvents 12 -ErrorAction Stop |
+                ForEach-Object { ('Id={0}; Level={1}; UTC={2}' -f $_.Id, $_.Level, $_.TimeCreated.ToUniversalTime().ToString('o')) })
+            }
+          } catch { $events = [ordered]@{ Status = 'UNVERIFIED' } }
+          $groups = @(Get-ADGroup -Server localhost -LDAPFilter '(sAMAccountName=NKDemoSvcHosts)')
+          $accounts = @(Get-ADServiceAccount -Server localhost -LDAPFilter '(sAMAccountName=NKDemoSvc$)')
+          $Ansible.Result = @{
+            Host = $env:COMPUTERNAME
+            ObservedUtc = $now.ToString('o')
+            RootKeyCount = $keys.Count
+            LocalConfigurationPartitionKeyCount = $directoryInventory
+            RootKeyHealth = $results
+            KdsService = if ($service) { $service.Status.ToString() } else { 'MISSING' }
+            KdsEvents = $events
+            ExampleGroupCount = $groups.Count
+            ExampleAccountCount = $accounts.Count
+          }
+      register: north_kds_health
+    - name: Print sanitized administrative diagnosis
+      ansible.builtin.debug:
+        var: north_kds_health.result

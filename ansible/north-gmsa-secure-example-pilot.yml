@@ -1,0 +1,128 @@
+---
+# Secure, disabled gMSA teaching object. Independent NORTH pilot only.
+# Not imported by the installer. Does not install a service or read a password.
+- name: Stage a disabled gMSA example in an independent NORTH installation
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Require explicit independent-pilot authorization
+      ansible.builtin.assert:
+        that:
+          - (north_pilot_confirmation | default('')) == 'INDEPENDENT-NORTH-PILOT'
+          - (north_pilot_domain_sid | default('')) is match('^S-1-5-21-[0-9]+-[0-9]+-[0-9]+$')
+          - (north_existing_domain_sid | default('')) is match('^S-1-5-21-[0-9]+-[0-9]+-[0-9]+$')
+          - (north_pilot_domain_sid | default('')) != (north_existing_domain_sid | default(''))
+        fail_msg: Supply independently verified pilot and existing domain SIDs; never target the existing instance.
+    - name: Create new nonprivileged disabled demonstration account
+      ansible.windows.win_powershell:
+        parameters:
+          PilotDomainSid: "{{ north_pilot_domain_sid }}"
+          ExistingDomainSid: "{{ north_existing_domain_sid }}"
+        script: |
+          param([string]$PilotDomainSid,[string]$ExistingDomainSid)
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              $cs.DomainRole -notin @(4,5)) {
+            throw 'Unexpected target identity.'
+          }
+          Import-Module ActiveDirectory
+          $domain = Get-ADDomain -Server localhost
+          if ($domain.DomainSID.Value -ne $PilotDomainSid -or
+              $domain.DomainSID.Value -eq $ExistingDomainSid) {
+            throw 'Wrong directory instance; refusing writes.'
+          }
+          if (-not (Get-Command Get-KdsRootKey -ErrorAction SilentlyContinue) -or
+              @(Get-KdsRootKey -ErrorAction Stop).Count -eq 0) {
+            throw 'Existing KDS root key required; none will be created.'
+          }
+          $accountName = 'NKDemoSvc'
+          $groupName = 'NKDemoSvcHosts'
+          $collision = @(Get-ADObject -Server localhost -LDAPFilter '(|(sAMAccountName=NKDemoSvc$)(sAMAccountName=NKDemoSvcHosts)(cn=NKDemoSvc)(cn=NKDemoSvcHosts))')
+          if ($collision.Count -ne 0) {
+            throw 'Example names already exist. Refusing to modify existing objects.'
+          }
+          $computer = Get-ADComputer -Identity CASTELBLACK -Server localhost -Properties PrimaryGroupID
+          if ($computer.DNSHostName -ine 'castelblack.north.sevenkingdoms.local' -or
+              $computer.PrimaryGroupID -ne 515 -or -not $computer.Enabled) {
+            throw 'Expected enabled member computer not confirmed.'
+          }
+          $groupParams = @{
+            Name = $groupName
+            SamAccountName = $groupName
+            GroupScope = 'Global'
+            GroupCategory = 'Security'
+            Path = $domain.UsersContainer
+            Description = 'Independent pilot: dedicated gMSA host authorization only'
+            Server = 'localhost'
+            PassThru = $true
+          }
+          $group = New-ADGroup @groupParams
+          $Ansible.Changed = $true
+          Add-ADGroupMember -Identity $group -Members $computer -Server localhost
+          $accountParams = @{
+            Name = $accountName
+            DNSHostName = 'nkdemosvc.north.sevenkingdoms.local'
+            PrincipalsAllowedToRetrieveManagedPassword = $group
+            Enabled = $false
+            AccountNotDelegated = $true
+            TrustedForDelegation = $false
+            Description = 'Independent pilot: disabled ordinary gMSA teaching object'
+            Server = 'localhost'
+          }
+          New-ADServiceAccount @accountParams
+          $created = Get-ADServiceAccount -Identity $accountName -Server localhost
+          if ($created.Enabled -or $created.ObjectClass -ne 'msDS-GroupManagedServiceAccount') {
+            throw 'Unexpected created account state; review in the pilot before proceeding.'
+          }
+          $Ansible.Result = @{
+            ObjectCreated = $true
+            AccountEnabled = $created.Enabled
+            ServiceInstalled = $false
+            ExistingServiceModified = $false
+          }
+      register: north_gmsa_example
+    - name: Report staged example status
+      ansible.builtin.debug:
+        var: north_gmsa_example.result
+    - name: Independently verify only the newly staged example
+      ansible.windows.win_powershell:
+        parameters:
+          PilotDomainSid: "{{ north_pilot_domain_sid }}"
+          ExistingDomainSid: "{{ north_existing_domain_sid }}"
+        script: |
+          param([string]$PilotDomainSid,[string]$ExistingDomainSid)
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          Import-Module ActiveDirectory
+          $domain = Get-ADDomain -Server localhost
+          if ($domain.DomainSID.Value -ne $PilotDomainSid -or
+              $domain.DomainSID.Value -eq $ExistingDomainSid) {
+            throw 'Unexpected validation target.'
+          }
+          $account = Get-ADServiceAccount -Identity NKDemoSvc -Server localhost -Properties AccountNotDelegated,TrustedForDelegation,PrincipalsAllowedToRetrieveManagedPassword
+          $group = Get-ADGroup -Identity NKDemoSvcHosts -Server localhost
+          $computer = Get-ADComputer -Identity CASTELBLACK -Server localhost
+          $members = @(Get-ADGroupMember -Identity $group -Server localhost)
+          $allowed = @($account.PrincipalsAllowedToRetrieveManagedPassword)
+          if ($account.ObjectClass -ne 'msDS-GroupManagedServiceAccount' -or
+              $account.Enabled -or -not $account.AccountNotDelegated -or
+              $account.TrustedForDelegation -or
+              $group.GroupCategory -ne 'Security' -or
+              $members.Count -ne 1 -or $members[0].SID.Value -ne $computer.SID.Value -or
+              $allowed.Count -ne 1 -or [string]$allowed[0] -ine $group.DistinguishedName) {
+            throw 'Staged example does not meet the disabled least-privilege configuration contract.'
+          }
+          $Ansible.Result = @{
+            AccountTypeCorrect = $true
+            AccountDisabled = $true
+            DelegationDisabled = $true
+            DedicatedHostAuthorizationCorrect = $true
+            ServiceAuthentication = 'NOT TESTED: staged disabled object only'
+          }
+      register: north_gmsa_readback
+    - name: Report independent readback
+      ansible.builtin.debug:
+        var: north_gmsa_readback.result

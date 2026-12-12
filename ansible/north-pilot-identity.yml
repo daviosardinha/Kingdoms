@@ -1,0 +1,31 @@
+---
+# Read only: verify target identity and export only the domain SID to Kali.
+- name: Identify a NORTH directory instance
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Confirm domain controller identity
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              $cs.DomainRole -notin @(4,5)) {
+            throw 'Unexpected target identity.'
+          }
+          Import-Module ActiveDirectory
+          $domain = Get-ADDomain -Server localhost
+          if ($domain.DNSRoot -ine 'north.sevenkingdoms.local') {
+            throw 'Unexpected directory identity.'
+          }
+          $Ansible.Result = @{ DomainSid = $domain.DomainSID.Value }
+      register: north_instance_identity
+    - name: Save verified identifier on the Kali controller only
+      ansible.builtin.copy:
+        content: "{{ north_instance_identity.result.DomainSid }}\n"
+        dest: "{{ north_identity_output }}"
+        mode: '0600'
+      delegate_to: localhost
+      changed_when: false

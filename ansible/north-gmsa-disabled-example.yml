@@ -1,0 +1,87 @@
+---
+# Ordinary disabled gMSA metadata example, not a service or credential exercise.
+- name: Stage and validate a disabled managed service account in NORTH
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Require explicit existing NORTH authorization
+      ansible.builtin.assert:
+        that:
+          - (north_example_confirmation | default('')) == 'NORTH-DISABLED-GMSA'
+    - name: Create dedicated empty authorization group and disabled account
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine 'WINTERFELL' -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              $cs.DomainRole -notin @(4,5)) {
+            throw 'Unexpected target identity.'
+          }
+          Import-Module ActiveDirectory
+          $domain = Get-ADDomain -Server localhost
+          if ($domain.DNSRoot -ine 'north.sevenkingdoms.local') {
+            throw 'Unexpected domain identity.'
+          }
+          if (@(Get-KdsRootKey -ErrorAction Stop).Count -eq 0) {
+            throw 'Existing KDS root key required.'
+          }
+          $collision = @(Get-ADObject -Server localhost -LDAPFilter '(|(sAMAccountName=NKDemoSvc$)(sAMAccountName=NKDemoSvcHosts)(cn=NKDemoSvc)(cn=NKDemoSvcHosts))')
+          if ($collision.Count -ne 0) {
+            throw 'Example names already exist; no existing objects will be modified.'
+          }
+          $groupParams = @{
+            Name = 'NKDemoSvcHosts'
+            SamAccountName = 'NKDemoSvcHosts'
+            GroupScope = 'Global'
+            GroupCategory = 'Security'
+            Path = $domain.UsersContainer
+            Description = 'NORTH disabled example: intentionally empty authorization group'
+            Server = 'localhost'
+            PassThru = $true
+          }
+          $group = New-ADGroup @groupParams
+          $Ansible.Changed = $true
+          $accountParams = @{
+            Name = 'NKDemoSvc'
+            DNSHostName = 'nkdemosvc.north.sevenkingdoms.local'
+            PrincipalsAllowedToRetrieveManagedPassword = $group
+            Enabled = $false
+            AccountNotDelegated = $true
+            TrustedForDelegation = $false
+            Description = 'NORTH disabled gMSA metadata teaching example'
+            Server = 'localhost'
+          }
+          New-ADServiceAccount @accountParams
+          $Ansible.Result = @{ Created = $true; ServiceInstalled = $false }
+    - name: Validate new example without accessing managed credentials
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          Import-Module ActiveDirectory
+          $account = Get-ADServiceAccount -Identity NKDemoSvc -Server localhost -Properties AccountNotDelegated,TrustedForDelegation,PrincipalsAllowedToRetrieveManagedPassword,MemberOf
+          $group = Get-ADGroup -Identity NKDemoSvcHosts -Server localhost -Properties MemberOf
+          $allowed = @($account.PrincipalsAllowedToRetrieveManagedPassword)
+          if ($account.ObjectClass -ne 'msDS-GroupManagedServiceAccount' -or
+              $account.Enabled -or -not $account.AccountNotDelegated -or
+              $account.TrustedForDelegation -or
+              @($account.MemberOf | Where-Object { $_ }).Count -ne 0 -or
+              @($group.MemberOf | Where-Object { $_ }).Count -ne 0 -or
+              $group.GroupCategory -ne 'Security' -or
+              @(Get-ADGroupMember -Identity $group -Server localhost).Count -ne 0 -or
+              $allowed.Count -ne 1 -or [string]$allowed[0] -ine $group.DistinguishedName) {
+            throw 'Disabled example configuration did not match expected state.'
+          }
+          $Ansible.Result = @{
+            AccountTypeCorrect = $true
+            AccountDisabled = $true
+            DelegationDisabled = $true
+            AuthorizationGroupEmpty = $true
+            ServiceAuthentication = 'NOT TESTED'
+          }
+      register: north_gmsa_result
+    - name: Print final configuration validation
+      ansible.builtin.debug:
+        var: north_gmsa_result.result

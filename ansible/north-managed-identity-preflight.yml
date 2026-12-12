@@ -1,0 +1,49 @@
+---
+# Read-only prerequisites for securely configured LAPS and gMSA examples.
+# Never display KDS keys, passwords, ACLs or account credentials.
+- name: NORTH managed identity prerequisite checks
+  hosts: dc02,ws01
+  gather_facts: false
+  tasks:
+    - name: Check native feature availability on expected NORTH guest
+      ansible.windows.win_powershell:
+        parameters:
+          ExpectedHost: "{{ 'WINTERFELL' if inventory_hostname == 'dc02' else 'WS01' }}"
+          IsDC: "{{ inventory_hostname == 'dc02' }}"
+        script: |
+          param([string]$ExpectedHost, [bool]$IsDC)
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          $cs = Get-CimInstance Win32_ComputerSystem
+          if ($env:COMPUTERNAME -ine $ExpectedHost -or
+              $cs.Domain -ine 'north.sevenkingdoms.local' -or
+              -not $cs.PartOfDomain -or
+              ($IsDC -ne ($cs.DomainRole -in @(4,5)))) {
+            throw 'Unexpected target identity.'
+          }
+          $os = Get-CimInstance Win32_OperatingSystem
+          $report = [ordered]@{
+            Host = $env:COMPUTERNAME
+            OS = $os.Caption
+            Build = $os.BuildNumber
+            NativeLapsModule = [bool](Get-Module -ListAvailable -Name LAPS)
+          }
+          if ($IsDC) {
+            $report.NativeLapsSchemaCommand = [bool](Get-Command Update-LapsADSchema -ErrorAction SilentlyContinue)
+            try {
+              if (-not (Get-Command Get-KdsRootKey -ErrorAction SilentlyContinue)) {
+                throw 'KDS administration command unavailable.'
+              }
+              $report.KdsRootKeyInventory = @{
+                Status = 'OBSERVED'
+                Count = @(Get-KdsRootKey -ErrorAction Stop).Count
+              }
+            } catch {
+              $report.KdsRootKeyInventory = @{ Status = 'UNVERIFIED' }
+            }
+          }
+          $Ansible.Result = $report
+      register: north_managed_identity
+    - name: Report prerequisite metadata only
+      ansible.builtin.debug:
+        var: north_managed_identity.result
