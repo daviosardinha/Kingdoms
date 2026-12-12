@@ -39,9 +39,13 @@
           $summary | ForEach-Object { Write-Output "$_" }
           $dc = (Get-ADDomainController -Identity $env:COMPUTERNAME -Server localhost).HostName
           Write-Output ("DC_UTC=" + [DateTime]::UtcNow.ToString('o'))
+          Write-Output '===== WINDOWS TIME SERVICE ====='
+          & w32tm.exe /query /source 2>&1 | ForEach-Object { Write-Output "$_" }
+          & w32tm.exe /query /status 2>&1 | ForEach-Object { Write-Output "$_" }
+          & w32tm.exe /query /peers 2>&1 | ForEach-Object { Write-Output "$_" }
           Write-Output ("REPLICATION_TARGET=" + $dc)
           $partners = @(Get-ADReplicationPartnerMetadata -Target $dc -Scope Server -PartnerType Inbound -Partition '*' -EnumerationServer $dc)
-          $failures = @(Get-ADReplicationFailure -Target $dc -Scope Server -EnumerationServer $dc)
+          $failures = @(Get-ADReplicationFailure -Target $dc -Scope Server)
           Write-Output ("INBOUND_PARTITION_RELATIONSHIPS=" + $partners.Count)
           $partners | Select-Object Server,Partner,Partition,LastReplicationAttempt,LastReplicationSuccess,LastReplicationResult,ConsecutiveReplicationFailures | Format-List | Out-String | Write-Output
           Write-Output ("REPLICATION_FAILURE_RECORDS=" + $failures.Count)
