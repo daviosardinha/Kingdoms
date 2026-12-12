@@ -98,3 +98,27 @@ export ANSIBLE_CONFIG="$PWD/ansible/ansible.cfg"
 Record actual output. OBSERVED means a query returned metadata, not necessarily a positive result. UNVERIFIED means a query failed and is not evidence of absence. A listening local port is not a successful TLS negotiation or learner connection. Published-template references are directory metadata, not evidence of a live CA or enrollment authorization. Successful execution does not constitute a 47-objective practical acceptance test.
 
 No runtime or Ansible syntax execution was available to the repository reviewer; operator validation is pending. Do not merge on the basis of the source review alone.
+
+
+## Operator execution evidence (2026-12-12 20:23 UTC)
+
+The operator ran the companion playbook at checkpoint 8eccbaa6f6a34a69610afb0b499cf3323e2537f4. Ansible syntax check succeeded. Runtime recap: dc02 ok=2, changed=0, unreachable=0, failed=0, skipped=0, rescued=0, ignored=0. All eleven administrative observation sections returned OBSERVED. These are operator-reported results, not an independently executed reviewer test.
+
+| Administrative observation | Actual result |
+|---|---|
+| Expected identity and domain context | WINTERFELL; expected child domain confirmed |
+| Domain and forest functional levels | Windows Server 2016 |
+| Forest domain count | 2 |
+| Global Catalog | Ready |
+| FSMO role metadata | All five role assignments reported present |
+| Directory objects | 17 users, 47 groups, 3 computers, 1 OU, 5 GPO containers |
+| Standard domain shares | SYSVOL and NETLOGON present |
+| DNS | Child-domain zone present and AD-integrated |
+| Local directory listeners | LDAP, LDAPS, GC and GC TLS listening |
+| Certificate registration metadata | 1 registered authority; 11 published-template references, all unique |
+
+Observation timestamp: 2026-12-12T20:23:39.0208289Z.
+
+The earlier prerequisite table is a historical assessment; the results above supersede the corresponding administrative unknowns. Counts are not evidence of particular account properties, permissions or vulnerable relationships. Local listeners do not establish end-to-end TLS or learner access. Certificate publication metadata does not establish CA runtime service health or enrollment authorization. No additional vulnerability validation or practical acceptance is claimed.
+
+Administrative validation of this playbook is complete; no need to rerun it solely to gather the same evidence. Full curriculum acceptance remains pending. No changes to the running lab, Notion or main.
