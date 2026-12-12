@@ -87,3 +87,42 @@
     - name: Report staged example status
       ansible.builtin.debug:
         var: north_gmsa_example.result
+    - name: Independently verify only the newly staged example
+      ansible.windows.win_powershell:
+        parameters:
+          PilotDomainSid: "{{ north_pilot_domain_sid }}"
+          ExistingDomainSid: "{{ north_existing_domain_sid }}"
+        script: |
+          param([string]$PilotDomainSid,[string]$ExistingDomainSid)
+          $Ansible.Changed = $false
+          $ErrorActionPreference = 'Stop'
+          Import-Module ActiveDirectory
+          $domain = Get-ADDomain -Server localhost
+          if ($domain.DomainSID.Value -ne $PilotDomainSid -or
+              $domain.DomainSID.Value -eq $ExistingDomainSid) {
+            throw 'Unexpected validation target.'
+          }
+          $account = Get-ADServiceAccount -Identity NKDemoSvc -Server localhost -Properties AccountNotDelegated,TrustedForDelegation,PrincipalsAllowedToRetrieveManagedPassword
+          $group = Get-ADGroup -Identity NKDemoSvcHosts -Server localhost
+          $computer = Get-ADComputer -Identity CASTELBLACK -Server localhost
+          $members = @(Get-ADGroupMember -Identity $group -Server localhost)
+          $allowed = @($account.PrincipalsAllowedToRetrieveManagedPassword)
+          if ($account.ObjectClass -ne 'msDS-GroupManagedServiceAccount' -or
+              $account.Enabled -or -not $account.AccountNotDelegated -or
+              $account.TrustedForDelegation -or
+              $group.GroupCategory -ne 'Security' -or
+              $members.Count -ne 1 -or $members[0].SID.Value -ne $computer.SID.Value -or
+              $allowed.Count -ne 1 -or [string]$allowed[0] -ine $group.DistinguishedName) {
+            throw 'Staged example does not meet the disabled least-privilege configuration contract.'
+          }
+          $Ansible.Result = @{
+            AccountTypeCorrect = $true
+            AccountDisabled = $true
+            DelegationDisabled = $true
+            DedicatedHostAuthorizationCorrect = $true
+            ServiceAuthentication = 'NOT TESTED: staged disabled object only'
+          }
+      register: north_gmsa_readback
+    - name: Report independent readback
+      ansible.builtin.debug:
+        var: north_gmsa_readback.result
