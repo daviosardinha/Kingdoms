@@ -29,7 +29,7 @@ $sam = 'reaper_svc'
 $parent = 'CN=Users,' + $domainDn
 $deletedBase = 'CN=Deleted Objects,' + $domainDn
 # Fictional, non-working canary for a student-only training exercise.
-$description = 'Legacy Pass: Reaper123 Vault!'
+$description = 'Legacy Pass: Reaper123_Vault!'
 
 # Deletion strips description without the AD Recycle Bin. This is a
 # forest-wide irreversible feature, so never enable it from this fixture.
