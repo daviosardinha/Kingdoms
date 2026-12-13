@@ -61,9 +61,9 @@ def owned_running_vmx(root, provider):
     return vmx
 
 
-FIXTURE_COMMIT = "101e52e6a46c26d6cccbabda59018b2cf8fa7dd0"
+FIXTURE_COMMIT = "db63f221c5e36fffdd753a79264909f131200bea"
 FIXTURE_PATH = "ad/NORTH/admin/seed-reaper-svc-demo.ps1"
-FIXTURE_BLOB = "b4d27afb4c482560decca1a4fa19c756c51e2e4b"
+FIXTURE_BLOB = "548539a01127fd6b3b75f6a60053b1543cebbb9e"
 
 
 def main():
@@ -107,6 +107,8 @@ def main():
                     "copyFileFromGuestToHost", str(vmx), guest_path, str(local)
                 ])
                 report = json.loads(local.read_text(encoding="utf-8-sig"))
+                if isinstance(report, dict) and report.get("Status") == "BlockedRecycleBin":
+                    raise Blocked("AD Recycle Bin is disabled. No user was created. Description retention requires an irreversible forest-wide feature; this script will not enable it.")
                 expected = {
                     "Objective": "14", "Sample": "reaper_svc",
                     "ObjectClass": "user", "IsDeleted": True,
