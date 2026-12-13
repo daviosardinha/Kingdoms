@@ -16,9 +16,9 @@ import sys
 import tempfile
 import uuid
 
-FIXTURE_COMMIT = "dc160515d5080295de5bc02db15395a3aadce8b0"
+FIXTURE_COMMIT = "ff89531ffdd6cdfcef5ca4eab11ce5e5c2e98202"
 FIXTURE_PATH = "ad/NORTH/admin/grant-rickon-deleted-objects-read.ps1"
-FIXTURE_BLOB = "705a47050058b1665f28f1927da07410a4c92f6b"
+FIXTURE_BLOB = "84e2807ede5900a3bb138db07361dd0767ba0656"
 
 
 class Blocked(Exception):
@@ -113,12 +113,40 @@ def main():
                 execute("Upload fixed ACL fixture", auth + [
                     "copyFileFromHostToGuest", str(vmx),
                     str(local_script), guest_script])
-                execute("Run fixed ACL fixture", auth + [
+                try:
+                    execute("Run fixed ACL fixture", auth + [
                     "runProgramInGuest", str(vmx),
                     r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
                     "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                     "-File", guest_script, "-Apply", "-ReportPath", guest_report
-                ], 100)
+                    ], 100)
+                except Blocked:
+                    # The fixed guest script writes only status and a controlled stage.
+                    # Never display raw PowerShell errors or VMware diagnostics.
+                    try:
+                        execute("Retrieve guest failure stage", auth + [
+                            "copyFileFromGuestToHost", str(vmx),
+                            guest_report, str(local_report)
+                        ])
+                        diagnostic = json.loads(local_report.read_text(encoding="utf-8-sig"))
+                        allowed = {"GuestIdentity", "DirectoryIdentity",
+                                   "ReaderIdentity", "SystemIdentity",
+                                   "SyntheticFixture", "ReadExistingAcl",
+                                   "GrantReaderAcl", "VerifyReaderAcl",
+                                   "OperatorScope", "RegisterTask",
+                                   "StartTask", "WaitForResult",
+                                   "VerifyReport", "Complete"}
+                        stage = diagnostic.get("Stage", "")
+                        if (isinstance(stage, str) and stage in allowed
+                                and diagnostic.get("Objective") == "14"):
+                            print("WINDOWS_STAGE=" + stage + " STATUS=" +
+                                  str(diagnostic.get("Status", "Unknown"))[:20], file=sys.stderr)
+                        else:
+                            print("No trusted Windows stage available.", file=sys.stderr)
+                    except (Blocked, OSError, ValueError, UnicodeError):
+                        print("No guest diagnostic report; failure may precede script execution.",
+                              file=sys.stderr)
+                    raise
                 execute("Read bounded ACL report", auth + [
                     "copyFileFromGuestToHost", str(vmx),
                     guest_report, str(local_report)])
@@ -126,7 +154,7 @@ def main():
                 expected = {
                     "Objective": "14", "Reader": r"NORTH\rickon.stark",
                     "Fixture": "NK-Deleted-Demo", "Status": "Verified",
-                    "Rights": "List Contents, Read Property",
+                    "Stage": "Complete", "Rights": "List Contents, Read Property",
                 }
                 if not isinstance(report, dict) or any(
                         report.get(k) != v for k, v in expected.items()):
