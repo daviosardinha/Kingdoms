@@ -16,9 +16,9 @@ import sys
 import tempfile
 import uuid
 
-FIXTURE_COMMIT = "ff89531ffdd6cdfcef5ca4eab11ce5e5c2e98202"
+FIXTURE_COMMIT = "845da754c2300e7f6dd2c6a1d11c74cc6a8694d7"
 FIXTURE_PATH = "ad/NORTH/admin/grant-rickon-deleted-objects-read.ps1"
-FIXTURE_BLOB = "84e2807ede5900a3bb138db07361dd0767ba0656"
+FIXTURE_BLOB = "b54b81ae358ef8a5cf35010a8b37f4dc1065c922"
 
 
 class Blocked(Exception):
@@ -153,7 +153,7 @@ def main():
                 report = json.loads(local_report.read_text(encoding="utf-8-sig"))
                 expected = {
                     "Objective": "14", "Reader": r"NORTH\rickon.stark",
-                    "Fixture": "NK-Deleted-Demo", "Status": "Verified",
+                    "Fixture": "NK-Deleted-Demo", "Status": "GrantAccepted",
                     "Stage": "Complete", "Rights": "List Contents, Read Property",
                 }
                 if not isinstance(report, dict) or any(
@@ -171,7 +171,7 @@ def main():
         if not cleanup_ok:
             raise Blocked("Guest cleanup incomplete; inspect before retrying")
         print(json.dumps(report, indent=2))
-        print("PASS: fixed Rickon reader ACL verified administratively.")
+        print("PASS: named Rickon LCRP grant accepted by dsacls; learner LDAP verification pending.")
         print("Next: validate visible deleted objects with Rickon's LDAP query from Linux.")
         return 0
     except (Blocked, OSError, ValueError, KeyError, EOFError, KeyboardInterrupt) as exc:
