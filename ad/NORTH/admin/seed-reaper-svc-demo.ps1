@@ -36,7 +36,14 @@ $description = 'Legacy Pass: Reaper123 Vault!'
 $feature = Get-ADOptionalFeature -Identity 'Recycle Bin Feature' -Server $server -ErrorAction Stop
 $enabledScopes = @($feature.EnabledScopes | Where-Object { $_ -and "$_".Trim() })
 if ($enabledScopes.Count -eq 0) {
-    throw 'AD Recycle Bin is disabled; refusing to create/delete a fixture that cannot retain description. No changes made.'
+    # Return a machine-readable blocker without touching any AD user.
+    [ordered]@{
+        Objective = '14'
+        Status = 'BlockedRecycleBin'
+        Sample = 'reaper_svc'
+        Changed = $false
+    } | ConvertTo-Json
+    return
 }
 
 
