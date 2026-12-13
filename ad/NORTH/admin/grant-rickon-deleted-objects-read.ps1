@@ -66,42 +66,21 @@ try {
             throw 'Synthetic fixture mismatch'
         }
 
-        $step = 'ReadExistingAcl'
-        function Test-RickonRead {
-            $acl = Get-Acl -LiteralPath ("AD:\" + $container)
-            $sid = $reader.SID.Value
-            $rules = @($acl.Access | Where-Object {
-                $_.AccessControlType -eq 'Allow' -and
-                ($_.IdentityReference.Value -eq $sid -or
-                 $_.IdentityReference.Value -ieq $readerName)
-            })
-            $list = $false
-            $read = $false
-            foreach ($rule in $rules) {
-                if (($rule.ActiveDirectoryRights -band [System.DirectoryServices.ActiveDirectoryRights]::ListChildren) -ne 0) {
-                    $list = $true
-                }
-                if (($rule.ActiveDirectoryRights -band [System.DirectoryServices.ActiveDirectoryRights]::ReadProperty) -ne 0) {
-                    $read = $true
-                }
-            }
-            return ($list -and $read)
+        # Use the established GOAD guide operation directly from SYSTEM.
+        # An AD: provider Get-Acl read was not part of that workflow and
+        # failed on the operator's WINTERFELL before the grant could run.
+        $step = 'GrantReaderAcl'
+        $null = & dsacls.exe $container /G ($readerName + ':LCRP') 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Directory ACL grant failed'
         }
 
-        if (-not (Test-RickonRead)) {
-            $step = 'GrantReaderAcl'
-            $null = & dsacls.exe $container /G ($readerName + ':LCRP') 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                throw 'Directory ACL grant failed'
-            }
-        }
+        # A zero exit code proves the ACL operation was accepted, not that
+        # Rickon's LDAP query can see deleted objects. That is the learner
+        # acceptance test and must be run separately from Kali.
+        $step = 'GrantAccepted'
 
-        $step = 'VerifyReaderAcl'
-        if (-not (Test-RickonRead)) {
-            throw 'Reader ACL could not be verified'
-        }
-
-        Publish-Result 'Verified' 'Complete'
+        Publish-Result 'GrantAccepted' 'Complete'
         exit 0
     }
 
@@ -137,7 +116,7 @@ try {
 
     $step = 'VerifyReport'
     $result = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
-    if ($result.Status -ne 'Verified' -or $result.Reader -ne $readerName -or
+    if ($result.Status -ne 'GrantAccepted' -or $result.Reader -ne $readerName -or
         $result.Objective -ne '14') {
         throw 'SYSTEM stage reported a non-verified result'
     }
