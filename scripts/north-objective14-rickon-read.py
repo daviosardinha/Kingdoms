@@ -16,9 +16,9 @@ import sys
 import tempfile
 import uuid
 
-FIXTURE_COMMIT = "b9a91ce941f394a99a0c2cc8e7a1a70df43b405b"
+FIXTURE_COMMIT = "dc160515d5080295de5bc02db15395a3aadce8b0"
 FIXTURE_PATH = "ad/NORTH/admin/grant-rickon-deleted-objects-read.ps1"
-FIXTURE_BLOB = "acbcfc14a7268f97f1ebc468c23471465f62e465"
+FIXTURE_BLOB = "705a47050058b1665f28f1927da07410a4c92f6b"
 
 
 class Blocked(Exception):
