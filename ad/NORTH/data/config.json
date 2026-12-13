@@ -221,6 +221,20 @@
               "managed_by": "eddard.stark",
               "path": "CN=Users,DC=North,DC=sevenkingdoms,DC=local"
             },
+            "Winterfell Household": {
+              "managed_by": "eddard.stark",
+              "path": "CN=Users,DC=North,DC=sevenkingdoms,DC=local",
+              "members": [
+                "NORTH\\Stark"
+              ]
+            },
+            "North Loyalists": {
+              "managed_by": "eddard.stark",
+              "path": "CN=Users,DC=North,DC=sevenkingdoms,DC=local",
+              "members": [
+                "NORTH\\Winterfell Household"
+              ]
+            },
             "Night Watch": {
               "managed_by": "jeor.mormont",
               "path": "CN=Users,DC=North,DC=sevenkingdoms,DC=local"
