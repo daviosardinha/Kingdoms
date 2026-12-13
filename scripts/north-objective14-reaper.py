@@ -16,9 +16,9 @@ import sys
 import tempfile
 import uuid
 
-FIXTURE_COMMIT = "db63f221c5e36fffdd753a79264909f131200bea"
+FIXTURE_COMMIT = "0d3006b5e72b067450024f79a28d519f0f795766"
 FIXTURE_PATH = "ad/NORTH/admin/seed-reaper-svc-demo.ps1"
-FIXTURE_BLOB = "548539a01127fd6b3b75f6a60053b1543cebbb9e"
+FIXTURE_BLOB = "e0d3319279ae8b8e7ccf41c50e0bf41e7a08515f"
 
 
 class Blocked(Exception):
@@ -142,7 +142,7 @@ def main():
                     "Objective": "14",
                     "Sample": "reaper_svc",
                     "ObjectClass": "user",
-                    "Description": "Legacy Pass: Reaper123 Vault!",
+                    "Description": "Legacy Pass: Reaper123_Vault!",
                     "DescriptionPreserved": True,
                     "RecycleBin": "Enabled",
                     "IsDeleted": True,
