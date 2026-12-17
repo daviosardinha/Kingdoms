@@ -82,6 +82,7 @@ cat > "$PLAYBOOK" <<'YAML'
           param([string]$ExpectedName)
           $Ansible.Changed = $false
           $ErrorActionPreference = 'Continue'
+          $script:queryFailed = $false
           if ($env:COMPUTERNAME -ine $ExpectedName) {
               throw "Unexpected guest identity; time query blocked."
           }
@@ -90,6 +91,7 @@ cat > "$PLAYBOOK" <<'YAML'
               param([string]$Label,[string[]]$Arguments)
               Write-Output ("BEGIN|{0}" -f $Label)
               & w32tm.exe @Arguments 2>&1 | ForEach-Object { Write-Output "$_" }
+              if ($LASTEXITCODE -ne 0) { $script:queryFailed = $true }
               Write-Output ("END|{0}|RC={1}" -f $Label,$LASTEXITCODE)
           }
           Read-TimeQuery -Label 'STATUS' -Arguments @('/query','/status','/verbose')
@@ -105,6 +107,10 @@ cat > "$PLAYBOOK" <<'YAML'
                   $message = $_.Message -replace '\r?\n',' '
                   Write-Output ("TIME_EVENT|UTC={0:o}|ID={1}|MESSAGE={2}" -f $_.TimeCreated.ToUniversalTime(),$_.Id,$message)
               }
+          if ($script:queryFailed) {
+              Write-Output ("NORTH_DC_TIME_SNAPSHOT_PARTIAL|HOST={0}" -f $env:COMPUTERNAME)
+              return
+          }
           Write-Output ("NORTH_DC_TIME_SNAPSHOT_COMPLETE|HOST={0}" -f $env:COMPUTERNAME)
       register: snapshot
       changed_when: false
@@ -144,7 +150,7 @@ snapshot_host() {
 snapshot_router() {
     GOAD_PROVIDER_DIR="$PROVIDER" timeout --kill-after=3 15 \
         bash "$ROOT/scripts/router-ssh.sh" \
-        'date -u +%FT%TZ; chronyc tracking; chronyc -n sources' > "$1" 2>&1
+        'date -u +%FT%TZ && sudo -n env LC_ALL=C chronyc tracking && sudo -n env LC_ALL=C chronyc -n sources' > "$1" 2>&1
 }
 
 owned_route() {
@@ -159,6 +165,7 @@ snapshot_router "$EVIDENCE/00-router-before.txt" || true
 # Stop waiting 15 minutes by default, with bounded individual commands.
 deadline=$((SECONDS + WATCH_SECONDS))
 sample=0
+complete_samples=0
 saw_route=0
 while (( SECONDS < deadline )); do
     if ! owned_route; then
@@ -193,24 +200,28 @@ while (( SECONDS < deadline )); do
     wait "$router_pid" || router_rc=$?
     printf 'SAMPLE=%s UTC=%s ANSIBLE_RC=%s ROUTER_RC=%s\n' \
         "$prefix" "$(date -u +%FT%TZ)" "$rc" "$router_rc" | tee -a "$MANIFEST"
+    # A cold boot can produce partial samples. Require at least one matched
+    # pair of successful DC queries and router evidence in the same round.
+    if (( rc == 0 && router_rc == 0 )) &&
+       grep -Fq 'NORTH_DC_TIME_SNAPSHOT_COMPLETE|HOST=KINGSLANDING' "$EVIDENCE/$prefix-dcs.txt" &&
+       grep -Fq 'NORTH_DC_TIME_SNAPSHOT_COMPLETE|HOST=WINTERFELL' "$EVIDENCE/$prefix-dcs.txt" &&
+       grep -q '^Leap status' "$EVIDENCE/$prefix-router.txt"; then
+        complete_samples=$((complete_samples+1))
+    fi
     sleep 12
 done
 
 snapshot_host "$EVIDENCE/99-host-after.txt"
 snapshot_router "$EVIDENCE/99-router-after.txt" || true
 printf 'END_UTC=%s\nSAMPLES=%s\n' "$(date -u +%FT%TZ)" "$sample" >> "$MANIFEST"
-# Reports can be partial before boot or after rollback. A successful capture
-# is not a readiness decision; require evidence of both expected DC identities.
+printf 'COMPLETE_SAMPLES=%s\n' "$complete_samples" | tee -a "$MANIFEST"
+echo "[EVIDENCE] $EVIDENCE"
 if (( sample == 0 )); then
     echo '[INCOMPLETE] The normal provisioning route was never observed.'
-    echo "[EVIDENCE] $EVIDENCE"
     exit 1
 fi
-if ! grep -Fq 'NORTH_DC_TIME_SNAPSHOT_COMPLETE|HOST=KINGSLANDING' "$EVIDENCE/"*-dcs.txt ||
-   ! grep -Fq 'NORTH_DC_TIME_SNAPSHOT_COMPLETE|HOST=WINTERFELL' "$EVIDENCE/"*-dcs.txt; then
-    echo '[INCOMPLETE] One or both DCs did not provide time evidence.'
-    echo "[EVIDENCE] $EVIDENCE"
+if (( complete_samples == 0 )); then
+    echo '[INCOMPLETE] No round captured both DCs and router chrony. Inspect the per-sample logs.'
     exit 1
 fi
-echo '[CAPTURED] Both DCs returned evidence. Review per-sample status and router logs.'
-echo "[EVIDENCE] $EVIDENCE"
+echo '[CAPTURED] Both DCs and router chrony returned evidence together.'
