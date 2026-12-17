@@ -859,6 +859,14 @@ def _dispatch_task(goad, args):
     if args.instance is not None:
         goad.do_load(args.instance)
 
+    # A failed load must never fall back to another default instance.
+    if os.getenv('NORTH_POLL_TRIAL') and (
+            args.task not in ('start', 'stop') or args.lab != 'NORTH'
+            or not args.instance or args.instance != os.getenv('NORTH_POLL_INSTANCE')
+            or goad.lab_manager.get_current_instance_id() != args.instance):
+        Log.error('NORTH polling trial refused: selected instance mismatch')
+        return 1
+
     if args.run_playbook is not None or args.ansible_only is not None:
         if args.instance is None:
             Log.error('Instance must be selected (-i) to use --run_playbook (-r) or --ansible_only (-a)')

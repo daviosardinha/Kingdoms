@@ -18,7 +18,7 @@ REQUESTED = reply("KINGDOMS_INSTALLED_TIME_REDISCOVER_REQUESTED|rc=0")
 
 
 class InstalledTimeRecoveryTests(unittest.TestCase):
-    def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300):
+    def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300, fixed_poll=False):
         tree = ast.parse(PATH.read_text())
         method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                       and n.name == "_wait_installed_ad_ready")
@@ -31,7 +31,7 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         obj.lab_name = profile
         run = obj._lab_winrm_session.return_value.run_ps
         run.side_effect = replies
-        ok = namespace[method.name](obj, machine, "10.4.10.22", timeout)
+        ok = namespace[method.name](obj, machine, "10.4.10.22", timeout, fixed_poll=fixed_poll)
         return ok, [c.args[0] for c in run.call_args_list]
 
     def test_ready_has_no_recovery(self):
@@ -147,6 +147,22 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(len(scripts), 66)
         self.assertFalse(any("/resync" in s or "Restart-Service" in s for s in scripts))
+
+    def test_trial_retains_grace_but_uses_real_poll_for_freshness(self):
+        def sample(i, dispersion="16.096981", age="60.0"):
+            raw = self.child_sample(i // 12, dispersion).std_out.decode()
+            return reply(raw.replace("7 (128s)", "6 (64s)").replace("61.588", age))
+
+        history = [sample(i) for i in range(96)]
+        ready = sample(96, "0.170559")
+        for fixed, expected in ((False, False), (True, True)):
+            ok, _ = self.run_probe(history + [ready], machine="GOAD-DC02",
+                                   timeout=600, fixed_poll=fixed)
+            self.assertEqual(ok, expected)
+        for bad in (sample(61, age="65"), OSError("timeout")):
+            ok, _ = self.run_probe(history[:61] + [bad, ready], machine="GOAD-DC02",
+                                   timeout=600, fixed_poll=True)
+            self.assertFalse(ok)
 
     def test_child_grace_cannot_slide_or_exceed_available_time(self):
         for budget, probes in ((300, 60), (315, 63), (600, 115)):
