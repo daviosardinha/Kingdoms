@@ -2252,11 +2252,28 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             recovery_script = script.replace(time_block, recovery_block, 1)
             script = script.replace(time_block, observe_block, 1)
 
-        deadline = time.monotonic() + timeout
+        # A NORTH child can use spare chain time only if W32Time has
+        # accepted new samples and root dispersion alone is still high.
+        child = north_dc and machine == 'GOAD-DC02'
+        normal_wait = min(300, timeout) if child else timeout
+        started = time.monotonic()
+        deadline = started + normal_wait
+        spare = timeout - normal_wait
+        last_stamp = None
+        grace = 0
+        extended = False
         last_error = None
         time_failures = 0
         recovery_attempted = False
-        while time.monotonic() < deadline:
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                if extended or not grace or now >= deadline + grace:
+                    break
+                extended = True
+                deadline += grace
+                Log.info(f'NORTH: {machine} fresh signed samples, high dispersion. '
+                         f'Allowing up to {grace}s more for convergence')
             attempt_recovery = (north_member and time_failures >= 3
                                 and not recovery_attempted
                                 and deadline - time.monotonic() >= 45)
@@ -2287,12 +2304,27 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 )
                 if north_dc and ready_marker:
                     quality = evaluate_dc_time(machine, result.std_out.decode(errors='replace'))
+                    if child and time.monotonic() >= (deadline if extended else deadline + grace):
+                        last_error = 'late DC time response after readiness deadline'
+                        break
                     if not quality.ready:
                         detail = f'KINGDOMS_DC_TIME_PENDING|{quality.detail}'
+                        if child and spare:
+                            stamp = quality.retry_stamp
+                            if stamp is None or (last_stamp and stamp < last_stamp):
+                                grace = 0
+                            elif last_stamp and stamp > last_stamp and not extended:
+                                # Two poll periods plus one probe margin. Always
+                                # count from the original deadline, never slide it.
+                                grace = min(spare, 300, 2 * quality.retry_poll + 15)
+                            last_stamp = stamp
+                            if extended and not grace:
+                                last_error = detail
+                                break
                         if detail != last_error:
                             Log.info(f'NORTH: {machine} {detail}')
                         last_error = detail
-                        time.sleep(5)
+                        time.sleep(max(0, min(5, deadline - time.monotonic())))
                         continue
                     Log.success(f'NORTH: {machine} KINGDOMS_DC_TIME_READY|{quality.detail}')
                 if ready_marker:
@@ -2310,12 +2342,18 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 last_error = exc
                 if attempt_recovery:
                     Log.warning(f'NORTH: {machine} rediscovery outcome unknown; not replaying: {exc}')
+            # Missing AD marker or failed transport breaks sample continuity.
+            if child:
+                grace = 0
+                last_stamp = None
+                if extended:
+                    break
             time.sleep(5)
 
         suffix = f': {last_error}' if last_error else ''
         Log.error(
             f'GOAD Kingdoms: {machine} AD dependency readiness did not converge '
-            f'within {timeout}s{suffix}'
+            f'within {time.monotonic() - started:.0f}s{suffix}'
         )
         return False
 
@@ -2445,8 +2483,14 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 return False
 
             Log.info(f'GOAD Kingdoms: waiting for {machine} AD dependency readiness')
+            ad_timeout = min(300, remaining)
+            if self.lab_name == 'NORTH' and machine == 'GOAD-DC02':
+                # Keep the existing 900s chain budget. Reserve three minutes
+                # for downstream members on starts that include them.
+                reserve = 180 if start_order[-1] != machine else 0
+                ad_timeout = max(ad_timeout, min(600, remaining - reserve))
             if not self._wait_installed_ad_ready(
-                machine, host, timeout=min(300, remaining)
+                machine, host, timeout=ad_timeout
             ):
                 return False
 
