@@ -101,8 +101,22 @@ echo "$NORTH_POLL_TRIAL ${!#}" >> calls
 for dc in KINGSLANDING WINTERFELL; do
     echo "NORTH_POLL_VERIFIED|$dc|$NORTH_POLL_TRIAL|min=6|max=6"
 done
-echo 'GOAD-DC01 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=64'
-echo "GOAD-DC02 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=$POLL|source_flags=8"
+if [[ $FORMAT == wrapped ]]; then
+    echo '[+] NORTH: GOAD-DC01 '
+    echo 'KINGDOMS_DC_TIME_READY|acceptance=hold_converging|dispe'
+    echo 'rsion_s=7.835342|poll_s=64 '
+    echo '[+] GOAD Kingdoms: GOAD-DC01 AD dependency readiness proven'
+    echo '[+] NORTH: GOAD-DC02 '
+    echo 'KINGDOMS_DC_TIME_READY|acceptance=hold_converging|poll_'
+    echo "s=$POLL|source_flags=8 "
+elif [[ $FORMAT == missing ]]; then
+    echo '[+] NORTH: GOAD-DC01 '
+    echo 'KINGDOMS_DC_TIME_PENDING|poll_s=64'
+    echo '[+] NORTH: GOAD-DC02 KINGDOMS_DC_TIME_READY|poll_s=64'
+else
+    echo 'GOAD-DC01 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=64'
+    echo "GOAD-DC02 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=$POLL|source_flags=8"
+fi
 echo 'segmented lab started and readiness verified'
 exit "$FAIL"
 """)
@@ -113,8 +127,13 @@ echo before > "$d/00-host-before.txt"
 echo "[SAMPLE 001]"
 echo COMPLETE_SAMPLES=1
 """)
-            for fail, poll, expected in [('0', '64', 0), ('1', '64', 1), ('0', '128', 1)]:
-                env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp, FAIL=fail, POLL=poll)
+            for fail, poll, fmt, expected in [
+                ('0', '64', 'plain', 0), ('1', '64', 'plain', 1), ('0', '128', 'plain', 1),
+                ('0', '64', 'wrapped', 0), ('0', '128', 'wrapped', 1),
+                ('0', '64|poll_s=128', 'wrapped', 1), ('0', '64', 'missing', 1),
+            ]:
+                env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp,
+                           FAIL=fail, POLL=poll, FORMAT=fmt)
                 proc = subprocess.run(['bash', script, INSTANCE, 'cycle'], cwd=tmp, env=env,
                                       capture_output=True, text=True, timeout=10)
                 self.assertEqual(proc.returncode, expected, proc.stdout+proc.stderr)
@@ -123,6 +142,12 @@ echo COMPLETE_SAMPLES=1
                                  ['apply start', 'apply stop', 'cold start'])
                 (root / 'calls').unlink()
                 if not expected:
-                    with tarfile.open(next((root / 'Kingdoms-evidence').glob('*.tar.gz'))) as evidence:
+                    archive = proc.stdout.split('Evidence: ')[-1].strip()
+                    with tarfile.open(archive) as evidence:
+                        summary = next(n for n in evidence.getnames() if n.endswith('/summary.txt'))
+                        rows = evidence.extractfile(summary).read().decode()
+                        self.assertIn('GOAD-DC01 KINGDOMS_DC_TIME_READY|', rows)
+                        if fmt == 'wrapped':
+                            self.assertIn('dispersion_s=7.835342|poll_s=64', rows)
                         for suffix in ('summary.txt', 'cold-start.log', 'samples/00-host-before.txt'):
                             self.assertTrue(any(x.endswith(suffix) for x in evidence.getnames()))
