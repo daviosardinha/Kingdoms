@@ -2079,7 +2079,7 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
         Log.error(f'GOAD Kingdoms: NT5DS backoff policy failed for {machine}: {detail}')
         return False
 
-    def _wait_installed_ad_ready(self, machine, host, timeout=300):
+    def _wait_installed_ad_ready(self, machine, host, timeout=300, fixed_poll=False):
         """Wait for the AD dependency contract required by a cold start.
 
         WinRM alone is not sufficient for Active Directory guests. Domain
@@ -2316,7 +2316,11 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                             elif last_stamp and stamp > last_stamp and not extended:
                                 # Two poll periods plus one probe margin. Always
                                 # count from the original deadline, never slide it.
-                                grace = min(spare, 300, 2 * quality.retry_poll + 15)
+                                # Preserve the measured 128s baseline allowance
+                                # during the fixed 64s trial. Freshness still
+                                # uses the actual reported poll interval.
+                                window = max(128, quality.retry_poll) if fixed_poll else quality.retry_poll
+                                grace = min(spare, 300, 2 * window + 15)
                             last_stamp = stamp
                             if extended and not grace:
                                 last_error = detail
@@ -2365,6 +2369,16 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         must be proven before members are started, and every member must regain
         its authenticated domain/time relationship before start succeeds.
         """
+        from goad.north_dc_poll_trial import selected_trial, check_dc
+        try:
+            trial = selected_trial(self, vm_name)
+        except ValueError as exc:
+            Log.error(f'NORTH: poll experiment blocked: {exc}')
+            return False
+        if trial:
+            trial_start = time.monotonic()
+            Log.info(f'NORTH_POLL_BEGIN|{trial}')
+
         if self.get_runtime_mode() not in ('exercise', 'provisioning'):
             Log.error('GOAD Kingdoms: no recorded installed mode; complete installation before using start')
             return False
@@ -2473,6 +2487,11 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             ):
                 return False
 
+            trial_dc = trial and machine in ('GOAD-DC01', 'GOAD-DC02')
+            if trial_dc and trial in ('apply', 'restore'):
+                if not check_dc(self, machine, host, trial, Log):
+                    return False
+
             if machine in ('GOAD-SRV02', 'GOAD-SRV03', 'GOAD-WS01'):
                 if not self._ensure_installed_member_time_policy(machine, host):
                     return False
@@ -2489,10 +2508,21 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 # for downstream members on starts that include them.
                 reserve = 180 if start_order[-1] != machine else 0
                 ad_timeout = max(ad_timeout, min(600, remaining - reserve))
+            options = {}
+            if trial_dc and trial in ('apply', 'cold', 'warm') and machine == 'GOAD-DC02':
+                options['fixed_poll'] = True
+            if trial:
+                gate_start = time.monotonic()
             if not self._wait_installed_ad_ready(
-                machine, host, timeout=ad_timeout
+                machine, host, timeout=ad_timeout, **options
             ):
                 return False
+            if trial:
+                now = time.monotonic()
+                Log.info(f'NORTH_POLL_TIMING|{machine}|gate_s={now-gate_start:.1f}|elapsed_s={now-trial_start:.1f}')
+            if trial_dc and trial in ('cold', 'warm', 'baseline'):
+                if not check_dc(self, machine, host, trial, Log):
+                    return False
 
         # Final reassertion after the complete requested chain is attached.
         if not self._enable_provisioning_routes():

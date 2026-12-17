@@ -1,0 +1,153 @@
+"""Offline checks for the opt-in NORTH poll experiment, no live VMware or WinRM."""
+import ast
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from goad.north_dc_poll_trial import DC, check_dc, poll_script, selected_trial
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTANCE = 'cd34fb-north-vmware'
+ENV = {'NORTH_POLL_TRIAL': 'cold', 'NORTH_POLL_INSTANCE': INSTANCE}
+
+
+class TrialTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = Mock(lab_name='NORTH', path=f'/workspace/{INSTANCE}/provider',
+                             goad_nomad_windows=list(DC) + ['GOAD-SRV02', 'GOAD-WS01'],
+                             management_hosts={k: v[0] for k, v in DC.items()})
+        self.provider.get_runtime_mode.return_value = 'exercise'
+        self.provider._running_instance_vms.return_value = []
+
+    def test_default_does_nothing(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(selected_trial(self.provider, None))
+            self.provider._running_instance_vms.assert_not_called()
+
+    @patch.dict(os.environ, ENV)
+    def test_cold_and_warm_are_distinct(self):
+        p = self.provider
+        self.assertEqual(selected_trial(p, None), 'cold')
+        p._running_instance_vms.return_value = ['GOAD-ROUTER']
+        self.assertRaises(ValueError, selected_trial, p, None)
+        with patch.dict(os.environ, NORTH_POLL_TRIAL='apply'):
+            self.assertRaises(ValueError, selected_trial, p, None)
+            p._running_instance_vms.return_value = p.goad_nomad_windows + ['GOAD-ROUTER']
+            self.assertEqual(selected_trial(p, None), 'apply')
+
+    @patch.dict(os.environ, ENV)
+    def test_instance_scope(self):
+        p = self.provider
+        self.assertRaises(ValueError, selected_trial, p, 'GOAD-DC01')
+        for field, value in [('lab_name', 'GOAD'), ('path', '/other/provider'), ('management_hosts', {})]:
+            with patch.object(p, field, value):
+                self.assertRaises(ValueError, selected_trial, p, None)
+        self.assertRaises(ValueError, poll_script, 'GOAD-DC01', DC['GOAD-DC02'][0], 'apply')
+        p.get_runtime_mode.return_value = 'provisioning'
+        self.assertRaises(ValueError, selected_trial, p, None)
+
+    def test_exact_effective_proof_required(self):
+        p = self.provider
+        remote = p._lab_winrm_session.return_value.run_ps
+        marker = b'NORTH_POLL_VERIFIED|WINTERFELL|cold|min=6|max=6'
+        for rc, data, ok in [(0, marker, True), (1, marker, False), (0, b'', False),
+                             (0, marker+b'0', False), (0, marker.replace(b'cold', b'apply'), False)]:
+            remote.return_value = Mock(status_code=rc, std_out=data, std_err=b'')
+            self.assertEqual(check_dc(p, 'GOAD-DC02', DC['GOAD-DC02'][0], 'cold', Mock()), ok)
+
+    def test_change_scope_and_recovery(self):
+        ps = poll_script('GOAD-DC01', '10.4.20.10', 'apply')
+        for guard in ('DomainRole', 'GetValueKind', 'Group Policy', 'Unmanaged polling',
+                      'Confirm-Poll 10', 'New-ItemProperty'):
+            self.assertLess(ps.index(guard), ps.index('try { Update-Poll 6'))
+        self.assertIn('Update-Poll 10', ps.split('catch {')[1])
+        for token in ('/resync', '/rediscover', 'Restart-Service', 'Set-Date', 'Set-ItemProperty -Path $config -Name Min'):
+            self.assertNotIn(token, ps)
+
+    @patch.dict(os.environ, ENV)
+    def test_wrong_load_prevents_stop(self):
+        source = ROOT / 'goad_nomad.py'
+        node = next(n for n in ast.parse(source.read_text()).body
+                    if isinstance(n, ast.FunctionDef) and n.name == '_dispatch_task')
+        ns = dict(os=os, Log=Mock())
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), ns)
+        goad = Mock()
+        goad.lab_manager.get_current_instance_id.return_value = 'other'
+        args = Mock(task='stop', lab='NORTH', instance=INSTANCE)
+        self.assertEqual(ns['_dispatch_task'](goad, args), 1)
+        goad.do_stop.assert_not_called()
+
+
+class WrapperTests(unittest.TestCase):
+    def test_cycle_and_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path in ('scripts', '.goad/.venv/bin', f'workspace/{INSTANCE}/provider'):
+                (root / path).mkdir(parents=True)
+            (root / f'workspace/{INSTANCE}/provider/.goad-nomad-mode').write_text('exercise')
+            (root / '.goad/.venv/bin/python').symlink_to('/bin/true')
+            (root / 'sudo').symlink_to('/bin/true')
+            (root / 'git').symlink_to('/bin/true')
+            script = 'scripts/north-dc-poll-trial.sh'
+            shutil.copy(ROOT / script, root / script)
+            (root / 'goad.sh').write_text("""
+echo "$NORTH_POLL_TRIAL ${!#}" >> calls
+[[ ${!#} == stop ]] && exit 0
+for dc in KINGSLANDING WINTERFELL; do
+    echo "NORTH_POLL_VERIFIED|$dc|$NORTH_POLL_TRIAL|min=6|max=6"
+done
+if [[ $FORMAT == wrapped ]]; then
+    echo '[+] NORTH: GOAD-DC01 '
+    echo 'KINGDOMS_DC_TIME_READY|acceptance=hold_converging|dispe'
+    echo 'rsion_s=7.835342|poll_s=64 '
+    echo '[+] GOAD Kingdoms: GOAD-DC01 AD dependency readiness proven'
+    echo '[+] NORTH: GOAD-DC02 '
+    echo 'KINGDOMS_DC_TIME_READY|acceptance=hold_converging|poll_'
+    echo "s=$POLL|source_flags=8 "
+elif [[ $FORMAT == missing ]]; then
+    echo '[+] NORTH: GOAD-DC01 '
+    echo 'KINGDOMS_DC_TIME_PENDING|poll_s=64'
+    echo '[+] NORTH: GOAD-DC02 KINGDOMS_DC_TIME_READY|poll_s=64'
+else
+    echo 'GOAD-DC01 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=64'
+    echo "GOAD-DC02 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=$POLL|source_flags=8"
+fi
+echo 'segmented lab started and readiness verified'
+exit "$FAIL"
+""")
+            (root / 'scripts/north-dc-time-startup-evidence.sh').write_text("""
+d=$(mktemp -d "$HOME/Kingdoms-evidence/north-dc-time-startup-XXXXXXXX")
+echo "[EVIDENCE] $d"
+echo before > "$d/00-host-before.txt"
+echo "[SAMPLE 001]"
+echo COMPLETE_SAMPLES=1
+""")
+            for fail, poll, fmt, expected in [
+                ('0', '64', 'plain', 0), ('1', '64', 'plain', 1), ('0', '128', 'plain', 1),
+                ('0', '64', 'wrapped', 0), ('0', '128', 'wrapped', 1),
+                ('0', '64|poll_s=128', 'wrapped', 1), ('0', '64', 'missing', 1),
+            ]:
+                env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp,
+                           FAIL=fail, POLL=poll, FORMAT=fmt)
+                proc = subprocess.run(['bash', script, INSTANCE, 'cycle'], cwd=tmp, env=env,
+                                      capture_output=True, text=True, timeout=10)
+                self.assertEqual(proc.returncode, expected, proc.stdout+proc.stderr)
+                calls = (root / 'calls').read_text().splitlines()
+                self.assertEqual(calls, ['apply start'] if fail == '1' else
+                                 ['apply start', 'apply stop', 'cold start'])
+                (root / 'calls').unlink()
+                if not expected:
+                    archive = proc.stdout.split('Evidence: ')[-1].strip()
+                    with tarfile.open(archive) as evidence:
+                        summary = next(n for n in evidence.getnames() if n.endswith('/summary.txt'))
+                        rows = evidence.extractfile(summary).read().decode()
+                        self.assertIn('GOAD-DC01 KINGDOMS_DC_TIME_READY|', rows)
+                        if fmt == 'wrapped':
+                            self.assertIn('dispersion_s=7.835342|poll_s=64', rows)
+                        for suffix in ('summary.txt', 'cold-start.log', 'samples/00-host-before.txt'):
+                            self.assertTrue(any(x.endswith(suffix) for x in evidence.getnames()))
