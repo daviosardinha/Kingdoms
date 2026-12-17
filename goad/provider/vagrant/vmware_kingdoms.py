@@ -2080,7 +2080,7 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
         return False
 
     def _wait_installed_ad_ready(self, machine, host, timeout=300, fixed_poll=False,
-                                 root_power_on=None):
+                                 root_power_on=None, require_root_convergence=False):
         """Wait for the AD dependency contract required by a cold start.
 
         WinRM alone is not sufficient for Active Directory guests. Domain
@@ -2259,6 +2259,10 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         pair = root_power_on is not None
         if pair and not (north_dc and machine == 'GOAD-DC01'):
             return False
+        if require_root_convergence:
+            if not pair:
+                return False
+            from goad.north_dc_poll_trial import ROOT_TRIAL_MAX_DISPERSION_S
         first_sync = None
         normal_wait = min(300, timeout) if child else timeout
         started = time.monotonic()
@@ -2356,6 +2360,19 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                         if first_sync is None or stamp == first_sync:
                             time.sleep(max(0, min(5, deadline - time.monotonic())))
                             continue
+                        if require_root_convergence:
+                            dispersion = quality.dispersion_seconds
+                            limit = ROOT_TRIAL_MAX_DISPERSION_S
+                            if dispersion is None or not 0 <= dispersion <= limit:
+                                # This sync can start the next pair. A reread of
+                                # it cannot release the child or extend the deadline.
+                                first_sync = stamp
+                                last_error = (f'NORTH_ROOT_WAIT|local={stamp.isoformat()}'
+                                              f'|dispersion_s={dispersion}|limit_s={limit}')
+                                Log.info(last_error)
+                                time.sleep(max(0, min(5, deadline - time.monotonic())))
+                                continue
+                            Log.success(f'NORTH_ROOT_CONVERGED|dispersion_s={dispersion:.7f}|limit_s={limit}')
                         Log.success(f'NORTH_ROOT_PAIR|first={first_sync.isoformat()}'
                                     f'|second={stamp.isoformat()}|gate_s={observed-started:.1f}')
                     Log.success(f'NORTH: {machine} KINGDOMS_DC_TIME_READY|{quality.detail}')
@@ -2398,7 +2415,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         must be proven before members are started, and every member must regain
         its authenticated domain/time relationship before start succeeds.
         """
-        from goad.north_dc_poll_trial import selected_trial, check_dc
+        from goad.north_dc_poll_trial import PAIRED_TRIALS, selected_trial, check_dc
         try:
             trial = selected_trial(self, vm_name)
         except ValueError as exc:
@@ -2474,8 +2491,9 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             return False
         running = set(running)
 
-        if trial == 'pair' and (running - {'GOAD-ROUTER'} or
-                                start_order[:2] != ['GOAD-DC01', 'GOAD-DC02']):
+        paired = trial in PAIRED_TRIALS
+        if paired and (running - {'GOAD-ROUTER'} or
+                       start_order[:2] != ['GOAD-DC01', 'GOAD-DC02']):
             Log.error('NORTH: paired trial requires both DCs stopped and in dependency order')
             return False
 
@@ -2486,7 +2504,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         for machine in start_order:
             vmx = vmxs[machine]
             if machine not in running:
-                if trial == 'pair' and machine == 'GOAD-DC01':
+                if paired and machine == 'GOAD-DC01':
                     root_power_on = time.monotonic()
                 Log.info(
                     f'GOAD Kingdoms: powering on {machine} after its AD dependencies '
@@ -2545,9 +2563,11 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 reserve = 180 if start_order[-1] != machine else 0
                 ad_timeout = max(ad_timeout, min(600, remaining - reserve))
             options = {}
-            if trial == 'pair' and machine == 'GOAD-DC01':
+            if paired and machine == 'GOAD-DC01':
                 options['root_power_on'] = root_power_on
-            if trial_dc and trial in ('apply', 'cold', 'pair', 'warm') and machine == 'GOAD-DC02':
+                if trial == 'converge':
+                    options['require_root_convergence'] = True
+            if trial_dc and trial in ('apply', 'cold', *PAIRED_TRIALS, 'warm') and machine == 'GOAD-DC02':
                 options['fixed_poll'] = True
             if trial:
                 gate_start = time.monotonic()
@@ -2558,7 +2578,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             if trial:
                 now = time.monotonic()
                 Log.info(f'NORTH_POLL_TIMING|{machine}|gate_s={now-gate_start:.1f}|elapsed_s={now-trial_start:.1f}')
-            if trial_dc and trial in ('cold', 'pair', 'warm', 'baseline'):
+            if trial_dc and trial in ('cold', *PAIRED_TRIALS, 'warm', 'baseline'):
                 if not check_dc(self, machine, host, trial, Log):
                     return False
 

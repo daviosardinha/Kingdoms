@@ -19,7 +19,7 @@ REQUESTED = reply("KINGDOMS_INSTALLED_TIME_REDISCOVER_REQUESTED|rc=0")
 
 class InstalledTimeRecoveryTests(unittest.TestCase):
     def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300,
-                  fixed_poll=False, root_power_on=None):
+                  fixed_poll=False, root_power_on=None, require_root_convergence=False):
         tree = ast.parse(PATH.read_text())
         method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                       and n.name == "_wait_installed_ad_ready")
@@ -33,15 +33,72 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         run = obj._lab_winrm_session.return_value.run_ps
         run.side_effect = replies
         ok = namespace[method.name](obj, machine, "10.4.10.22", timeout, fixed_poll=fixed_poll,
-                                    root_power_on=root_power_on)
+                                    root_power_on=root_power_on,
+                                    require_root_convergence=require_root_convergence)
+        self.log = namespace["Log"]
         return ok, [c.args[0] for c in run.call_args_list]
 
     @staticmethod
-    def root_sample(stamp, age="3.0"):
+    def root_sample(stamp, age="3.0", dispersion="0.1706147"):
         from test_north_dc_time_readiness import HEALTHY
         return reply(HEALTHY.replace("kingslanding.sevenkingdoms.local", "10.4.20.1,0x8")
                      .replace("12:43:27", stamp).replace("71.4939711", age)
-                     .replace("8 (256s)", "6 (64s)"))
+                     .replace("8 (256s)", "6 (64s)").replace("0.1706147", dispersion))
+
+    def test_convergence_waits_for_a_new_low_dispersion_sync_only_in_trial(self):
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=30)
+        samples = [self.root_sample(t, dispersion=d) for t, d in (
+            ("01:00:43", "8.1844064"), ("01:01:47", "8.1844064"),
+            ("01:02:51", "8.1844064"), ("01:03:55", "0.8570018"))]
+        for enabled, count in [(False, 2), (True, 4)]:
+            ok, scripts = self.run_probe(samples, require_root_convergence=enabled, **opts)
+            self.assertTrue(ok)
+            self.assertEqual(len(scripts), count)
+            self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+        proof = [c.args[0] for c in self.log.success.call_args_list]
+        self.assertIn("NORTH_ROOT_CONVERGED|dispersion_s=0.8570018|limit_s=6.0", proof)
+        self.assertEqual(sum("NORTH_ROOT_WAIT|" in c.args[0] for c in self.log.info.call_args_list), 2)
+
+    def test_convergence_keeps_fast_boot_second_sync(self):
+        for initial, second in (("8.1825958", "4.0068902"), ("8.1081673", "3.9602076")):
+            with self.subTest(initial=initial):
+                samples = [self.root_sample("12:43:27", dispersion=initial),
+                           self.root_sample("12:44:31", dispersion=second)]
+                ok, scripts = self.run_probe(samples, machine="GOAD-DC01", root_power_on=-70,
+                                             timeout=15, require_root_convergence=True)
+                self.assertTrue(ok)
+                self.assertEqual(len(scripts), 2)
+
+    def test_convergence_compares_unrounded_value_and_ignores_rereads(self):
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=15,
+                    require_root_convergence=True)
+        first = self.root_sample("12:43:27", dispersion="4.0")
+        second = self.root_sample("12:44:31", dispersion="6.0000001")
+        same = self.root_sample("12:44:31", dispersion="6.0")
+        self.assertFalse(self.run_probe([first, second, same], **opts)[0])
+        self.assertTrue(self.run_probe([first, same], **opts)[0])
+        self.assertFalse(self.run_probe([first]*3, **opts)[0])
+
+    def test_convergence_no_deadline_extension_or_fallback(self):
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=300,
+                    require_root_convergence=True)
+        high = self.root_sample("12:44:31", dispersion="8.1844064")
+        low = self.root_sample("12:45:35", dispersion="0.857")
+        ok, calls = self.run_probe([self.root_sample("12:43:27")] + [high]*59 + [low], **opts)
+        self.assertFalse(ok)
+        self.assertEqual(len(calls), 60)
+        self.log.success.assert_not_called()
+        for bad in (OSError("lost"), self.root_sample("12:44:30"), READY,
+                    self.root_sample("12:44:32", age="65.0")):
+            with self.subTest(bad=str(bad)):
+                opts["timeout"] = 20
+                self.assertFalse(self.run_probe([self.root_sample("12:43:27"), high, bad, low], **opts)[0])
+
+    def test_convergence_requires_the_paired_north_root(self):
+        for profile, machine, start in (("NORTH", "GOAD-DC02", 0), ("GOAD", "GOAD-DC01", 0),
+                                        ("NORTH", "GOAD-DC01", None)):
+            self.assertEqual(self.run_probe([READY], profile, machine, root_power_on=start,
+                                            require_root_convergence=True), (False, []))
 
     def test_root_pair_requires_advance_and_leaves_normal_start_unchanged(self):
         first = self.root_sample("12:43:27", "61.0")

@@ -29,8 +29,18 @@ class TrialTests(unittest.TestCase):
             self.assertIsNone(selected_trial(self.provider, None))
             self.provider._running_instance_vms.assert_not_called()
 
-    @patch.dict(os.environ, NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='pair')
     def test_pair_blocks_child_power_until_root_passes(self):
+        self.check_root_order('pair', {})
+
+    def test_converge_blocks_child_power_until_root_passes(self):
+        self.check_root_order('converge', {'require_root_convergence': True})
+        script = poll_script('GOAD-DC01', DC['GOAD-DC01'][0], 'converge')
+        self.assertIn("$action = 'converge'", script)
+        self.assertIn("'converge','warm' -and !$owned", script)
+
+    @patch.dict(os.environ, NORTH_POLL_INSTANCE=INSTANCE)
+    def check_root_order(self, mode, root_options):
+        os.environ['NORTH_POLL_TRIAL'] = mode
         source = ROOT / 'goad/provider/vagrant/vmware_kingdoms.py'
         node = next(n for n in ast.walk(ast.parse(source.read_text()))
                     if isinstance(n, ast.FunctionDef) and n.name == '_start_existing_instance')
@@ -43,7 +53,7 @@ class TrialTests(unittest.TestCase):
         p._wait_installed_ad_ready.return_value = False
         self.assertFalse(ns[node.name](p))
         p._wait_installed_ad_ready.assert_called_once_with(
-            'GOAD-DC01', DC['GOAD-DC01'][0], timeout=300, root_power_on=10)
+            'GOAD-DC01', DC['GOAD-DC01'][0], timeout=300, root_power_on=10, **root_options)
         run = ns['subprocess'].run
         self.assertEqual([c.args[0][-2] for c in run.call_args_list], ['GOAD-DC01.vmx'])
         run.reset_mock()
@@ -126,8 +136,17 @@ class WrapperTests(unittest.TestCase):
             (root / 'goad.sh').write_text("""
 echo "$NORTH_POLL_TRIAL ${!#}" >> calls
 [[ ${!#} == stop ]] && exit 0
-if [[ $NORTH_POLL_TRIAL == pair && $FORMAT == pair ]]; then
+if [[ $NORTH_POLL_TRIAL == pair && $FORMAT == pair ||
+      $NORTH_POLL_TRIAL == converge && $FORMAT != converge-no-pair ]]; then
     echo '[+] NORTH_ROOT_PAIR|first=2026-12-17T09:03:38|second=2026-12-17T09:04:42|gate_s=55'
+fi
+if [[ $NORTH_POLL_TRIAL == converge && $FORMAT != converge-missing ]]; then
+    value=4.0068902
+    [[ $FORMAT == converge-high ]] && value=6.0000001
+    echo "[+] NORTH_ROOT_CONVERGED|dispersion_s=$value|limit_s=6.0 "
+    if [[ $FORMAT == converge-duplicate ]]; then
+        echo "[+] NORTH_ROOT_CONVERGED|dispersion_s=$value|limit_s=6.0"
+    fi
 fi
 for dc in KINGSLANDING WINTERFELL; do
     echo "NORTH_POLL_VERIFIED|$dc|$NORTH_POLL_TRIAL|min=6|max=6"
@@ -164,18 +183,27 @@ echo COMPLETE_SAMPLES=1
                 ('0', '64|poll_s=128', 'wrapped', 1), ('0', '64', 'missing', 1),
                 ('0', '64', 'pair', 0), ('0', '64', 'pair-missing', 1),
                 ('1', '64', 'pair', 1),
+                ('0', '64', 'converge', 0), ('0', '64', 'converge-missing', 1),
+                ('0', '64', 'converge-high', 1), ('0', '64', 'converge-no-pair', 1),
+                ('0', '64', 'converge-duplicate', 1), ('0', '128', 'converge', 1),
+                ('1', '64', 'converge', 1), ('0', '64', 'converge-stopped', 0),
             ]:
                 env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp,
                            FAIL=fail, POLL=poll, FORMAT=fmt)
-                paired = fmt.startswith('pair')
-                action = 'pair-cycle' if paired else 'cycle'
+                mode = fmt.split('-')[0] if fmt.startswith(('pair', 'converge')) else 'cold'
+                action = 'cycle' if mode == 'cold' else mode + '-cycle'
+                if fmt == 'converge-stopped':
+                    action = 'converge'
                 proc = subprocess.run(['bash', script, INSTANCE, action], cwd=tmp, env=env,
                                       capture_output=True, text=True, timeout=10)
                 self.assertEqual(proc.returncode, expected, proc.stdout+proc.stderr)
                 calls = (root / 'calls').read_text().splitlines()
-                setup, mode = ('warm', 'pair') if paired else ('apply', 'cold')
-                self.assertEqual(calls, [setup + ' start'] if fail == '1' else
-                                 [setup + ' start', setup + ' stop', mode + ' start'])
+                setup = 'apply' if mode == 'cold' else 'warm'
+                expected_calls = [mode + ' start']
+                if action.endswith('cycle'):
+                    expected_calls = ([setup + ' start'] if fail == '1' else
+                                      [setup + ' start', setup + ' stop'] + expected_calls)
+                self.assertEqual(calls, expected_calls)
                 (root / 'calls').unlink()
                 if not expected:
                     archive = proc.stdout.split('Evidence: ')[-1].strip()
@@ -185,7 +213,9 @@ echo COMPLETE_SAMPLES=1
                         self.assertIn('GOAD-DC01 KINGDOMS_DC_TIME_READY|', rows)
                         if fmt == 'wrapped':
                             self.assertIn('dispersion_s=7.835342|poll_s=64', rows)
-                        if paired:
+                        if mode in ('pair', 'converge'):
                             self.assertIn('NORTH_ROOT_PAIR|', rows)
+                        if mode == 'converge':
+                            self.assertIn('NORTH_ROOT_CONVERGED|dispersion_s=4.0068902', rows)
                         for suffix in ('summary.txt', mode + '-start.log', 'samples/00-host-before.txt'):
                             self.assertTrue(any(x.endswith(suffix) for x in evidence.getnames()))
