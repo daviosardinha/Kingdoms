@@ -29,6 +29,34 @@ class TrialTests(unittest.TestCase):
             self.assertIsNone(selected_trial(self.provider, None))
             self.provider._running_instance_vms.assert_not_called()
 
+    @patch.dict(os.environ, NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='pair')
+    def test_pair_blocks_child_power_until_root_passes(self):
+        source = ROOT / 'goad/provider/vagrant/vmware_kingdoms.py'
+        node = next(n for n in ast.walk(ast.parse(source.read_text()))
+                    if isinstance(n, ast.FunctionDef) and n.name == '_start_existing_instance')
+        ns = dict(time=Mock(), Log=Mock(), subprocess=Mock())
+        ns['time'].monotonic.return_value = 10
+        ns['subprocess'].run.return_value.returncode = 0
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), ns)
+        p = self.provider
+        p._vmx_path.side_effect = lambda name: name + '.vmx'
+        p._wait_installed_ad_ready.return_value = False
+        self.assertFalse(ns[node.name](p))
+        p._wait_installed_ad_ready.assert_called_once_with(
+            'GOAD-DC01', DC['GOAD-DC01'][0], timeout=300, root_power_on=10)
+        run = ns['subprocess'].run
+        self.assertEqual([c.args[0][-2] for c in run.call_args_list], ['GOAD-DC01.vmx'])
+        run.reset_mock()
+        p._wait_installed_ad_ready.side_effect = [True, False]
+        with patch('goad.north_dc_poll_trial.check_dc', return_value=True):
+            self.assertFalse(ns[node.name](p))
+        self.assertEqual([c.args[0][-2] for c in run.call_args_list],
+                         ['GOAD-DC01.vmx', 'GOAD-DC02.vmx'])
+        p._wait_installed_ad_ready.assert_called_with(
+            'GOAD-DC02', DC['GOAD-DC02'][0], timeout=600, fixed_poll=True)
+        p._running_instance_vms.return_value = ['GOAD-DC02']
+        self.assertRaises(ValueError, selected_trial, p, None)
+
     @patch.dict(os.environ, ENV)
     def test_cold_and_warm_are_distinct(self):
         p = self.provider
@@ -98,6 +126,9 @@ class WrapperTests(unittest.TestCase):
             (root / 'goad.sh').write_text("""
 echo "$NORTH_POLL_TRIAL ${!#}" >> calls
 [[ ${!#} == stop ]] && exit 0
+if [[ $NORTH_POLL_TRIAL == pair && $FORMAT == pair ]]; then
+    echo '[+] NORTH_ROOT_PAIR|first=2026-12-17T09:03:38|second=2026-12-17T09:04:42|gate_s=55'
+fi
 for dc in KINGSLANDING WINTERFELL; do
     echo "NORTH_POLL_VERIFIED|$dc|$NORTH_POLL_TRIAL|min=6|max=6"
 done
@@ -131,15 +162,20 @@ echo COMPLETE_SAMPLES=1
                 ('0', '64', 'plain', 0), ('1', '64', 'plain', 1), ('0', '128', 'plain', 1),
                 ('0', '64', 'wrapped', 0), ('0', '128', 'wrapped', 1),
                 ('0', '64|poll_s=128', 'wrapped', 1), ('0', '64', 'missing', 1),
+                ('0', '64', 'pair', 0), ('0', '64', 'pair-missing', 1),
+                ('1', '64', 'pair', 1),
             ]:
                 env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp,
                            FAIL=fail, POLL=poll, FORMAT=fmt)
-                proc = subprocess.run(['bash', script, INSTANCE, 'cycle'], cwd=tmp, env=env,
+                paired = fmt.startswith('pair')
+                action = 'pair-cycle' if paired else 'cycle'
+                proc = subprocess.run(['bash', script, INSTANCE, action], cwd=tmp, env=env,
                                       capture_output=True, text=True, timeout=10)
                 self.assertEqual(proc.returncode, expected, proc.stdout+proc.stderr)
                 calls = (root / 'calls').read_text().splitlines()
-                self.assertEqual(calls, ['apply start'] if fail == '1' else
-                                 ['apply start', 'apply stop', 'cold start'])
+                setup, mode = ('warm', 'pair') if paired else ('apply', 'cold')
+                self.assertEqual(calls, [setup + ' start'] if fail == '1' else
+                                 [setup + ' start', setup + ' stop', mode + ' start'])
                 (root / 'calls').unlink()
                 if not expected:
                     archive = proc.stdout.split('Evidence: ')[-1].strip()
@@ -149,5 +185,7 @@ echo COMPLETE_SAMPLES=1
                         self.assertIn('GOAD-DC01 KINGDOMS_DC_TIME_READY|', rows)
                         if fmt == 'wrapped':
                             self.assertIn('dispersion_s=7.835342|poll_s=64', rows)
-                        for suffix in ('summary.txt', 'cold-start.log', 'samples/00-host-before.txt'):
+                        if paired:
+                            self.assertIn('NORTH_ROOT_PAIR|', rows)
+                        for suffix in ('summary.txt', mode + '-start.log', 'samples/00-host-before.txt'):
                             self.assertTrue(any(x.endswith(suffix) for x in evidence.getnames()))

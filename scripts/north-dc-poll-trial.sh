@@ -4,8 +4,8 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 root=$PWD
-if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{6}-north-vmware$ || ! $2 =~ ^(cycle|apply|cold|warm|baseline|restore)$ ]]; then
-    echo "Usage: bash $0 <instance> cycle|apply|cold|warm|baseline|restore" >&2
+if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{6}-north-vmware$ || ! $2 =~ ^(cycle|pair-cycle|pair|apply|cold|warm|baseline|restore)$ ]]; then
+    echo "Usage: bash $0 <instance> cycle|pair-cycle|pair|apply|cold|warm|baseline|restore" >&2
     exit 2
 fi
 instance=$1
@@ -88,16 +88,25 @@ lifecycle() {
         grep -Fq 'segmented lab started and readiness verified' "$log" || return 1
         readiness_rows "$log" > "$run/$mode-ready.txt"
         cat "$run/$mode-ready.txt" >> "$run/summary.txt"
-        grep -E 'NORTH_POLL_TIMING|more for convergence|segmented lab started' "$log" >> "$run/summary.txt"
+        grep -E 'NORTH_ROOT_|NORTH_POLL_TIMING|more for convergence|segmented lab started' "$log" >> "$run/summary.txt"
+        if [[ $mode == pair ]] && ! grep -Fq 'NORTH_ROOT_PAIR|' "$log"; then
+            echo 'Missing proof of two distinct KINGSLANDING syncs.'
+            return 1
+        fi
     fi
 }
-if [[ $action == cycle ]]; then
+if [[ $action == pair-cycle ]]; then
+    echo "Checking the existing 64s trial, then stopping NORTH once for a two-sync cold start."
+    lifecycle warm start
+    lifecycle warm stop
+    action=pair
+elif [[ $action == cycle ]]; then
     echo "This will apply the trial, stop NORTH, then perform one cold start."
     lifecycle apply start
     lifecycle apply stop
     action=cold
 fi
-if [[ $action == cold || $action == baseline ]]; then
+if [[ $action == cold || $action == pair || $action == baseline ]]; then
     sudo -v
     : > "$run/collector.log"
     bash scripts/north-dc-time-startup-evidence.sh "$instance" 1200 > "$run/collector.log" 2>&1 &
@@ -127,7 +136,7 @@ if [[ -n $collector ]]; then
     tail -4 "$run/collector.log" | tee -a "$run/summary.txt"
     if (( status != 0 )); then exit "$status"; fi
 fi
-if [[ $action == cold || $action == warm ]]; then
+if [[ $action == cold || $action == pair || $action == warm ]]; then
     for dc in GOAD-DC01 GOAD-DC02; do
         if ! awk -F '[|]' -v dc="$dc" '
             $1 == dc " KINGDOMS_DC_TIME_READY" {

@@ -14,7 +14,7 @@ def selected_trial(provider, vm_name):
     if not action:
         return None
     instance = os.getenv('NORTH_POLL_INSTANCE', '')
-    if (action not in ('apply', 'restore', 'cold', 'warm', 'baseline')
+    if (action not in ('apply', 'restore', 'cold', 'pair', 'warm', 'baseline')
             or not re.fullmatch(r'[0-9a-f]{6}-north-vmware', instance)
             or provider.lab_name != 'NORTH' or vm_name is not None
             or Path(provider.path).resolve().parts[-2:] != (instance, 'provider')
@@ -24,7 +24,7 @@ def selected_trial(provider, vm_name):
     running = provider._running_instance_vms()
     if running is None:
         raise ValueError('VMware running state unavailable')
-    if action in ('cold', 'baseline') and running:
+    if action in ('cold', 'pair', 'baseline') and running:
         raise ValueError('cold measurement requires all five instance VMs stopped')
     if action in ('apply', 'warm') and set(running) != set(provider.goad_nomad_windows + ['GOAD-ROUTER']):
         raise ValueError('start NORTH normally before applying or measuring warm')
@@ -33,7 +33,7 @@ def selected_trial(provider, vm_name):
 
 def poll_script(machine, host, action):
     address, name, domain, kind = DC[machine]
-    if host != address or action not in ('apply', 'restore', 'cold', 'warm', 'baseline'):
+    if host != address or action not in ('apply', 'restore', 'cold', 'pair', 'warm', 'baseline'):
         raise ValueError('unexpected DC or trial action')
     return (f"$action = '{action}'\n$expected = '{name}'\n"
             f"$domain = '{domain}'\n$kind = '{kind}'\n" + _SCRIPT)
@@ -84,7 +84,7 @@ if ($owned -and (Get-ItemPropertyValue -Path $owner -Name NorthPollTrial) -cne $
 if ($old -notin 6,10 -or ($old -eq 6 -and !$owned)) { throw 'Unmanaged polling settings' }
 $target = 6
 if ($action -in 'restore','baseline') { $target = 10 }
-if ($action -in 'cold','warm' -and !$owned) { throw 'Apply the trial before measuring' }
+if ($action -in 'cold','pair','warm' -and !$owned) { throw 'Apply the trial before measuring' }
 if ($action -eq 'baseline' -and $owned) { throw 'Restore before baseline' }
 
 function Confirm-Poll([int]$value) {

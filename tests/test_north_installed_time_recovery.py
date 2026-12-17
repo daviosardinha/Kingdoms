@@ -18,7 +18,8 @@ REQUESTED = reply("KINGDOMS_INSTALLED_TIME_REDISCOVER_REQUESTED|rc=0")
 
 
 class InstalledTimeRecoveryTests(unittest.TestCase):
-    def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300, fixed_poll=False):
+    def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300,
+                  fixed_poll=False, root_power_on=None):
         tree = ast.parse(PATH.read_text())
         method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                       and n.name == "_wait_installed_ad_ready")
@@ -31,8 +32,46 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         obj.lab_name = profile
         run = obj._lab_winrm_session.return_value.run_ps
         run.side_effect = replies
-        ok = namespace[method.name](obj, machine, "10.4.10.22", timeout, fixed_poll=fixed_poll)
+        ok = namespace[method.name](obj, machine, "10.4.10.22", timeout, fixed_poll=fixed_poll,
+                                    root_power_on=root_power_on)
         return ok, [c.args[0] for c in run.call_args_list]
+
+    @staticmethod
+    def root_sample(stamp, age="3.0"):
+        from test_north_dc_time_readiness import HEALTHY
+        return reply(HEALTHY.replace("kingslanding.sevenkingdoms.local", "10.4.20.1,0x8")
+                     .replace("12:43:27", stamp).replace("71.4939711", age)
+                     .replace("8 (256s)", "6 (64s)"))
+
+    def test_root_pair_requires_advance_and_leaves_normal_start_unchanged(self):
+        first = self.root_sample("12:43:27", "61.0")
+        second = self.root_sample("12:44:31")
+        opts = dict(machine="GOAD-DC01", timeout=15, root_power_on=-65)
+        ok, scripts = self.run_probe([first, first, second], **opts)
+        self.assertTrue(ok)
+        self.assertEqual(len(scripts), 3)
+        self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+        self.assertFalse(self.run_probe([first]*3 + [second], **opts)[0])
+        self.assertTrue(self.run_probe([first], machine="GOAD-DC01")[0])
+
+    def test_root_pair_breaks_on_lost_or_regressing_proof(self):
+        first = self.root_sample("12:43:27")
+        second = self.root_sample("12:44:31")
+        for bad in (OSError("lost transport"), READY, self.root_sample("12:42:23"),
+                    self.root_sample("12:44:30", "65.0"),
+                    reply(first.std_out.decode().replace("10.4.20.1,0x8", "Local CMOS Clock")),
+                    reply(first.std_out.decode().replace("6 (64s)", "7 (128s)")),
+                    reply(first.std_out.decode().replace("KINGDOMS_INSTALLED_AD_READY", ""))):
+            with self.subTest(bad=str(bad)):
+                ok, _ = self.run_probe([first, bad, second], machine="GOAD-DC01",
+                                       root_power_on=-70, timeout=15)
+                self.assertFalse(ok)
+
+    def test_pre_power_sample_cannot_seed_pair(self):
+        ok, _ = self.run_probe([self.root_sample("12:43:27", "60.0"),
+                                self.root_sample("12:44:31")], machine="GOAD-DC01",
+                               root_power_on=-30, timeout=10)
+        self.assertFalse(ok)
 
     def test_ready_has_no_recovery(self):
         ok, scripts = self.run_probe([READY])

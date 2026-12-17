@@ -2079,7 +2079,8 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
         Log.error(f'GOAD Kingdoms: NT5DS backoff policy failed for {machine}: {detail}')
         return False
 
-    def _wait_installed_ad_ready(self, machine, host, timeout=300, fixed_poll=False):
+    def _wait_installed_ad_ready(self, machine, host, timeout=300, fixed_poll=False,
+                                 root_power_on=None):
         """Wait for the AD dependency contract required by a cold start.
 
         WinRM alone is not sufficient for Active Directory guests. Domain
@@ -2255,6 +2256,10 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         # A NORTH child can use spare chain time only if W32Time has
         # accepted new samples and root dispersion alone is still high.
         child = north_dc and machine == 'GOAD-DC02'
+        pair = root_power_on is not None
+        if pair and not (north_dc and machine == 'GOAD-DC01'):
+            return False
+        first_sync = None
         normal_wait = min(300, timeout) if child else timeout
         started = time.monotonic()
         deadline = started + normal_wait
@@ -2308,6 +2313,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                         last_error = 'late DC time response after readiness deadline'
                         break
                     if not quality.ready:
+                        first_sync = None
                         detail = f'KINGDOMS_DC_TIME_PENDING|{quality.detail}'
                         if child and spare:
                             stamp = quality.retry_stamp
@@ -2330,6 +2336,28 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                         last_error = detail
                         time.sleep(max(0, min(5, deadline - time.monotonic())))
                         continue
+                    if pair:
+                        observed = time.monotonic()
+                        if observed >= deadline:
+                            last_error = 'late root sync observation'
+                            break
+                        stamp = quality.sync_stamp
+                        # The two observations must be fresh within this boot.
+                        # Re-reading the same successful sync cannot advance the gate.
+                        if (stamp is None or quality.poll_seconds != 64
+                                or quality.sync_age > min(64, observed - root_power_on)
+                                or (first_sync is not None and stamp < first_sync)):
+                            first_sync = None
+                            last_error = 'invalid, stale or regressing root sync'
+                        elif first_sync is None:
+                            first_sync = stamp
+                            Log.info(f'NORTH_ROOT_FIRST|local={stamp.isoformat()}')
+                            last_error = 'waiting for a distinct second root sync'
+                        if first_sync is None or stamp == first_sync:
+                            time.sleep(max(0, min(5, deadline - time.monotonic())))
+                            continue
+                        Log.success(f'NORTH_ROOT_PAIR|first={first_sync.isoformat()}'
+                                    f'|second={stamp.isoformat()}|gate_s={observed-started:.1f}')
                     Log.success(f'NORTH: {machine} KINGDOMS_DC_TIME_READY|{quality.detail}')
                 if ready_marker:
                     Log.success(
@@ -2347,6 +2375,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 if attempt_recovery:
                     Log.warning(f'NORTH: {machine} rediscovery outcome unknown; not replaying: {exc}')
             # Missing AD marker or failed transport breaks sample continuity.
+            first_sync = None
             if child:
                 grace = 0
                 last_stamp = None
@@ -2445,6 +2474,11 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             return False
         running = set(running)
 
+        if trial == 'pair' and (running - {'GOAD-ROUTER'} or
+                                start_order[:2] != ['GOAD-DC01', 'GOAD-DC02']):
+            Log.error('NORTH: paired trial requires both DCs stopped and in dependency order')
+            return False
+
         # Keep one bounded budget for the complete dependency chain. Individual
         # WinRM/AD gates are capped so one guest cannot consume the whole start.
         deadline = time.monotonic() + 900
@@ -2452,6 +2486,8 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         for machine in start_order:
             vmx = vmxs[machine]
             if machine not in running:
+                if trial == 'pair' and machine == 'GOAD-DC01':
+                    root_power_on = time.monotonic()
                 Log.info(
                     f'GOAD Kingdoms: powering on {machine} after its AD dependencies '
                     'are ready (no Vagrant NAT discovery)'
@@ -2509,7 +2545,9 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 reserve = 180 if start_order[-1] != machine else 0
                 ad_timeout = max(ad_timeout, min(600, remaining - reserve))
             options = {}
-            if trial_dc and trial in ('apply', 'cold', 'warm') and machine == 'GOAD-DC02':
+            if trial == 'pair' and machine == 'GOAD-DC01':
+                options['root_power_on'] = root_power_on
+            if trial_dc and trial in ('apply', 'cold', 'pair', 'warm') and machine == 'GOAD-DC02':
                 options['fixed_poll'] = True
             if trial:
                 gate_start = time.monotonic()
@@ -2520,7 +2558,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             if trial:
                 now = time.monotonic()
                 Log.info(f'NORTH_POLL_TIMING|{machine}|gate_s={now-gate_start:.1f}|elapsed_s={now-trial_start:.1f}')
-            if trial_dc and trial in ('cold', 'warm', 'baseline'):
+            if trial_dc and trial in ('cold', 'pair', 'warm', 'baseline'):
                 if not check_dc(self, machine, host, trial, Log):
                     return False
 
