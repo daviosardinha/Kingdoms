@@ -128,6 +128,97 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(len(scripts), 4)
 
+    @staticmethod
+    def child_sample(minute, dispersion="16.093843", phase="-0.029568"):
+        from test_north_dc_time_readiness import HEALTHY
+        # Reconstruct the December 17 HOLD trace. Successful sync times
+        # advance independently of our five-second readiness checks.
+        return reply(HEALTHY.replace("2 (Sync)", "1 (Hold)")
+                     .replace("0.1706147", dispersion)
+                     .replace("0.0980832", phase)
+                     .replace("71.4939711", "61.588")
+                     .replace("8 (256s)", "7 (128s)")
+                     .replace("12:43:27", f"12:{minute:02d}:27"))
+
+    def test_child_can_converge_after_normal_wait(self):
+        samples = [self.child_sample(i // 24) for i in range(65)]
+        samples.append(self.child_sample(6, dispersion="0.044087"))
+        ok, scripts = self.run_probe(samples, machine="GOAD-DC02", timeout=600)
+        self.assertTrue(ok)
+        self.assertEqual(len(scripts), 66)
+        self.assertFalse(any("/resync" in s or "Restart-Service" in s for s in scripts))
+
+    def test_child_grace_cannot_slide_or_exceed_available_time(self):
+        for budget, probes in ((300, 60), (315, 63), (600, 115)):
+            with self.subTest(budget=budget):
+                samples = [self.child_sample(i // 24) for i in range(125)]
+                ok, scripts = self.run_probe(samples, machine="GOAD-DC02", timeout=budget)
+                self.assertFalse(ok)
+                self.assertEqual(len(scripts), probes)
+
+    def test_no_grace_for_static_or_unqualified_child(self):
+        from test_north_dc_time_readiness import HEALTHY
+        bad = self.child_sample(5).std_out.decode()
+        for failure in (self.child_sample(0), self.child_sample(5, phase="1.1"),
+                        self.child_sample(5, dispersion="-1"),
+                        reply(bad.replace("61.588", "129.0")),
+                        reply(bad.replace("8 (SignatureAuthenticated )", "0 (None)")),
+                        reply(bad.replace("kingslanding.sevenkingdoms.local", "Local CMOS Clock")),
+                        reply(bad.replace("Last Sync Error: 0", "Last Sync Error: 1")),
+                        READY, OSError("transport")):
+            with self.subTest(failure=failure):
+                samples = [self.child_sample(i // 24) for i in range(59)]
+                ok, scripts = self.run_probe(samples + [failure, reply(HEALTHY)],
+                                             machine="GOAD-DC02", timeout=600)
+                self.assertFalse(ok)
+                self.assertEqual(len(scripts), 60)
+
+    def test_grace_stops_on_loss_of_ad_or_time_proof(self):
+        from test_north_dc_time_readiness import HEALTHY
+        for failure in (READY, OSError("transport"), self.child_sample(4, phase="2.0")):
+            samples = [self.child_sample(i // 24) for i in range(60)]
+            ok, scripts = self.run_probe(samples + [failure, reply(HEALTHY)],
+                                         machine="GOAD-DC02", timeout=600)
+            self.assertFalse(ok)
+            self.assertEqual(len(scripts), 61)
+
+    def test_no_grace_if_sync_stamp_never_changes(self):
+        from test_north_dc_time_readiness import HEALTHY
+        ok, scripts = self.run_probe([self.child_sample(0)] * 60 + [reply(HEALTHY)],
+                                     machine="GOAD-DC02", timeout=600)
+        self.assertFalse(ok)
+        self.assertEqual(len(scripts), 60)
+
+    def test_child_budget_reserves_time_for_members_and_stops_before_them(self):
+        tree = ast.parse(PATH.read_text())
+        method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                      and n.name == "_start_existing_instance")
+        for profile, elapsed, budget in (("NORTH", 0, 600), ("NORTH", 220, 500),
+                                         ("NORTH", 450, 300), ("GOAD", 0, 300)):
+            with self.subTest(profile=profile, elapsed=elapsed):
+                clock = [0]
+                namespace = dict(time=SimpleNamespace(monotonic=lambda: clock[0]),
+                                 Log=Mock(), subprocess=Mock())
+                exec(compile(ast.Module(body=[method], type_ignores=[]), str(PATH), "exec"), namespace)
+                obj = Mock()
+                obj.lab_name = profile
+                obj.get_runtime_mode.return_value = "exercise"
+                obj.goad_nomad_windows = ["GOAD-DC01", "GOAD-DC02", "GOAD-SRV02", "GOAD-WS01"]
+                obj.management_hosts = {name: name for name in obj.goad_nomad_windows}
+                obj._running_instance_vms.return_value = obj.goad_nomad_windows[:2]
+
+                def check(machine, host, timeout):
+                    if machine == "GOAD-DC01":
+                        clock[0] += elapsed
+                        return True
+                    return False
+
+                obj._wait_installed_ad_ready.side_effect = check
+                self.assertFalse(namespace[method.name](obj))
+                obj._wait_installed_ad_ready.assert_called_with("GOAD-DC02", "GOAD-DC02",
+                                                               timeout=budget)
+                namespace["subprocess"].run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
