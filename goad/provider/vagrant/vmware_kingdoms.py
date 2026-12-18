@@ -2497,11 +2497,15 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         # A normal full cold start should honour an existing explicit opt-in.
         # Do not infer it from a single 64s poll (also a valid adaptive value).
         detect_poll = (
-            trial is None and self.lab_name == 'NORTH' and mode == 'exercise'
+            trial in (None, 'overlap') and self.lab_name == 'NORTH' and mode == 'exercise'
             and vm_name is None and not (running - {'GOAD-ROUTER'})
             and start_order == ['GOAD-DC01', 'GOAD-DC02', 'GOAD-SRV02', 'GOAD-WS01']
             and all(self.management_hosts.get(k) == v[0] for k, v in DC.items())
         )
+        overlap = trial == 'overlap'
+        if overlap and not detect_poll:
+            Log.error('NORTH: overlap requires a full cold exercise start')
+            return False
         managed_poll = False
         paired = trial in PAIRED_TRIALS
         if paired and (running - {'GOAD-ROUTER'} or
@@ -2513,33 +2517,52 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         # WinRM/AD gates are capped so one guest cannot consume the whole start.
         deadline = time.monotonic() + 900
 
-        for machine in start_order:
+        def power_on(machine):
+            if machine in running:
+                return True
+            power_timeout = 60
+            if overlap:
+                power_timeout = min(power_timeout, deadline - time.monotonic())
+                if power_timeout <= 0:
+                    Log.error(f'NORTH: startup budget exhausted before {machine} power-on')
+                    return False
             vmx = vmxs[machine]
-            if machine not in running:
-                if (paired or detect_poll) and machine == 'GOAD-DC01':
-                    root_power_on = time.monotonic()
-                Log.info(
-                    f'GOAD Kingdoms: powering on {machine} after its AD dependencies '
-                    'are ready (no Vagrant NAT discovery)'
+            Log.info(
+                f'GOAD Kingdoms: powering on {machine} after its AD dependencies '
+                'are ready (no Vagrant NAT discovery)'
+            )
+            try:
+                result = subprocess.run(
+                    ['vmrun', '-T', 'ws', 'start', vmx, 'nogui'],
+                    check=False, timeout=power_timeout,
                 )
-                try:
-                    result = subprocess.run(
-                        ['vmrun', '-T', 'ws', 'start', vmx, 'nogui'],
-                        check=False, timeout=60,
-                    )
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    Log.error(f'GOAD Kingdoms: local power-on failed for {machine}: {exc}')
-                    return False
-                if result.returncode != 0:
-                    Log.error(f'GOAD Kingdoms: local power-on failed for {machine}')
-                    return False
-                running.add(machine)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                Log.error(f'GOAD Kingdoms: local power-on failed for {machine}: {exc}')
+                return False
+            if result.returncode != 0:
+                Log.error(f'GOAD Kingdoms: local power-on failed for {machine}')
+                return False
+            running.add(machine)
 
-                # VMware may re-touch host vmnet interfaces while a guest is
-                # attached. Reassert the routed management plane before every
-                # dependency readiness check.
-                if not self._enable_provisioning_routes():
+            # VMware may re-touch host vmnet interfaces while a guest is
+            # attached. Reassert the routed management plane before every
+            # dependency readiness check.
+            if not self._enable_provisioning_routes():
+                return False
+
+            return True
+
+        for machine in start_order:
+            if (paired or detect_poll) and machine == 'GOAD-DC01':
+                root_power_on = time.monotonic()
+            if not power_on(machine):
+                return False
+            if overlap and machine == 'GOAD-SRV02':
+                # Both DCs passed, including effective polling verification.
+                # Run vmrun and route changes serially. Only guest boots overlap.
+                if not power_on('GOAD-WS01'):
                     return False
+                Log.info(f'NORTH_MEMBER_OVERLAP|elapsed_s={time.monotonic()-trial_start:.1f}')
 
             host = self.management_hosts[machine]
             remaining = int(deadline - time.monotonic())
@@ -2547,17 +2570,24 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 Log.error('GOAD Kingdoms: installed range dependency-readiness budget exhausted')
                 return False
 
+            if overlap:
+                probe_start = time.monotonic()
             Log.info(f'GOAD Kingdoms: verifying {machine} directly at {host}:5986')
             if not self._wait_lab_winrm_ready(
                 machine, host, timeout=min(300, remaining)
             ):
                 return False
 
+            if overlap:
+                Log.info(f'NORTH_WINRM|{machine}|wait_s={time.monotonic()-probe_start:.1f}')
             if detect_poll and machine in DC:
                 try:
                     owned = installed_poll_owned(self, machine, host)
                 except Exception as exc:
                     Log.error(f'NORTH: cannot determine {machine} time policy: {exc}')
+                    return False
+                if overlap and not owned:
+                    Log.error(f'NORTH: overlap requires enrolled polling on {machine}')
                     return False
                 if machine == 'GOAD-DC01':
                     managed_poll = owned
@@ -2605,6 +2635,9 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             if trial:
                 now = time.monotonic()
                 Log.info(f'NORTH_POLL_TIMING|{machine}|gate_s={now-gate_start:.1f}|elapsed_s={now-trial_start:.1f}')
+            if overlap and time.monotonic() >= deadline:
+                Log.error(f'NORTH: {machine} readiness arrived after the dependency deadline')
+                return False
             if machine in DC and (managed_poll or trial in ('cold', *PAIRED_TRIALS, 'warm', 'baseline')):
                 if not check_dc(self, machine, host, trial or 'converge', Log):
                     return False
@@ -2613,6 +2646,11 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         if not self._enable_provisioning_routes():
             return False
 
+        if overlap:
+            if time.monotonic() >= deadline:
+                Log.error('NORTH: final route verification exceeded the dependency deadline')
+                return False
+            Log.success(f'NORTH_MEMBERS_READY|elapsed_s={time.monotonic()-trial_start:.1f}')
         Log.success(
             'GOAD Kingdoms: requested installed guests are ready in AD dependency '
             'order over local management; no NAT communicator used'

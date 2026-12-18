@@ -4,8 +4,8 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 root=$PWD
-if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{6}-north-vmware$ || ! $2 =~ ^(cycle|pair-cycle|pair|converge-cycle|converge|apply|cold|warm|baseline|restore)$ ]]; then
-    echo "Usage: bash $0 <instance> cycle|pair-cycle|pair|converge-cycle|converge|apply|cold|warm|baseline|restore" >&2
+if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{6}-north-vmware$ || ! $2 =~ ^(cycle|pair-cycle|pair|converge-cycle|converge|overlap-cycle|overlap|apply|cold|warm|baseline|restore)$ ]]; then
+    echo "Usage: bash $0 <instance> cycle|pair-cycle|pair|converge-cycle|converge|overlap-cycle|overlap|apply|cold|warm|baseline|restore" >&2
     exit 2
 fi
 instance=$1
@@ -22,6 +22,13 @@ exec 9>"$base/.$instance-poll.lock"
 flock -n 9 || { echo "Another trial is running for this instance." >&2; exit 2; }
 run=$(mktemp -d "$base/north-poll-XXXXXXXX")
 printf 'instance=%s\naction=%s\ncommit=%s\n' "$instance" "$action" "$(git rev-parse HEAD)" > "$run/summary.txt"
+# Keep boot evidence separate from time spent in the trial. No persistent host ID.
+if [[ -r /proc/stat ]]; then
+    boot_epoch=$(awk '$1 == "btime" {print $2; exit}' /proc/stat)
+    if [[ $boot_epoch =~ ^[0-9]+$ ]]; then
+        date -u -d "@$boot_epoch" '+host_boot_utc=%FT%TZ' >> "$run/summary.txt"
+    fi
+fi
 echo "Trial logs: $run"
 export NORTH_POLL_INSTANCE="$instance" PYTHONUNBUFFERED=1
 collector=
@@ -88,12 +95,12 @@ lifecycle() {
         grep -Fq 'segmented lab started and readiness verified' "$log" || return 1
         readiness_rows "$log" > "$run/$mode-ready.txt"
         cat "$run/$mode-ready.txt" >> "$run/summary.txt"
-        grep -E 'NORTH_ROOT_|NORTH_POLL_TIMING|more for convergence|segmented lab started' "$log" >> "$run/summary.txt"
-        if [[ $mode == pair || $mode == converge ]] && ! grep -Fq 'NORTH_ROOT_PAIR|' "$log"; then
+        grep -E 'NORTH_ROOT_|NORTH_POLL_TIMING|NORTH_WINRM|NORTH_MEMBER|NORTH_EXERCISE|more for convergence|segmented lab started' "$log" >> "$run/summary.txt"
+        if [[ $mode == pair || $mode == converge || $mode == overlap ]] && ! grep -Fq 'NORTH_ROOT_PAIR|' "$log"; then
             echo 'Missing proof of two distinct KINGSLANDING syncs.'
             return 1
         fi
-        if [[ $mode == converge ]] && ! LC_ALL=C awk -F '[|]' '
+        if [[ $mode == converge || $mode == overlap ]] && ! LC_ALL=C awk -F '[|]' '
             /NORTH_ROOT_CONVERGED[|]/ {
                 rows++
                 if (NF == 3 && $2 ~ /^dispersion_s=[0-9]+([.][0-9]+)?$/ &&
@@ -107,9 +114,22 @@ lifecycle() {
             echo 'Missing or invalid KINGSLANDING dispersion proof.'
             return 1
         fi
+        if [[ $mode == overlap ]] && ! awk '
+            /NORTH_POLL_VERIFIED[|]WINTERFELL[|]overlap[|]/ { dc=NR }
+            /NORTH_MEMBER_OVERLAP[|]/ { launch=NR; launches++ }
+            /NORTH_POLL_TIMING[|]GOAD-SRV02[|]/ { server=NR }
+            /NORTH_POLL_TIMING[|]GOAD-WS01[|]/ { client=NR }
+            /NORTH_MEMBERS_READY[|]/ { ready=NR }
+            /NORTH_EXERCISE[|]stage=complete[|]/ { isolated=NR }
+            END { exit !(launches == 1 && dc && dc < launch && launch < server &&
+                         server < client && client < ready && ready < isolated) }
+        ' "$log"; then
+            echo 'Missing or out-of-order member boot and isolation evidence.'
+            return 1
+        fi
     fi
 }
-if [[ $action == pair-cycle || $action == converge-cycle ]]; then
+if [[ $action == pair-cycle || $action == converge-cycle || $action == overlap-cycle ]]; then
     echo "Checking the existing 64s trial, then stopping NORTH once for a ${action%-cycle} cold start."
     lifecycle warm start
     lifecycle warm stop
@@ -120,7 +140,7 @@ elif [[ $action == cycle ]]; then
     lifecycle apply stop
     action=cold
 fi
-if [[ $action == cold || $action == pair || $action == converge || $action == baseline ]]; then
+if [[ $action == cold || $action == pair || $action == converge || $action == overlap || $action == baseline ]]; then
     sudo -v
     : > "$run/collector.log"
     bash scripts/north-dc-time-startup-evidence.sh "$instance" 1200 > "$run/collector.log" 2>&1 &
@@ -150,7 +170,7 @@ if [[ -n $collector ]]; then
     tail -4 "$run/collector.log" | tee -a "$run/summary.txt"
     if (( status != 0 )); then exit "$status"; fi
 fi
-if [[ $action == cold || $action == pair || $action == converge || $action == warm ]]; then
+if [[ $action == cold || $action == pair || $action == converge || $action == overlap || $action == warm ]]; then
     for dc in GOAD-DC01 GOAD-DC02; do
         if ! awk -F '[|]' -v dc="$dc" '
             $1 == dc " KINGDOMS_DC_TIME_READY" {

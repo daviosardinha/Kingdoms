@@ -134,3 +134,83 @@ class InstalledColdStart(unittest.TestCase):
             self.p._running_instance_vms.return_value = running
             self.assertTrue(self.start(self.p, target))
             self.p._lab_winrm_session.assert_not_called()
+
+    def enable_overlap(self):
+        os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='overlap')
+
+    def test_overlap_preserves_each_dc_and_member_proof(self):
+        self.enable_overlap()
+        self.assertTrue(self.start(self.p))
+        self.assertEqual(self.events, [
+            ('route', None),
+            ('power', ROOT), ('route', None), ('transport', ROOT), ('owner', ROOT),
+            ('ready', ROOT), ('verified', ROOT),
+            ('power', CHILD), ('route', None), ('transport', CHILD), ('owner', CHILD),
+            ('ready', CHILD), ('verified', CHILD),
+            ('power', SERVER), ('route', None), ('power', CLIENT), ('route', None),
+            ('transport', SERVER), ('ready', SERVER), ('transport', CLIENT), ('ready', CLIENT),
+            ('route', None)])
+        calls = self.p._wait_installed_ad_ready.call_args_list
+        self.assertEqual(calls[0].kwargs, dict(timeout=300, root_power_on=10, require_root_convergence=True))
+        self.assertEqual(calls[1].kwargs, dict(timeout=600, fixed_poll=True))
+        self.assertEqual([c.args[0] for c in self.p._ensure_installed_member_time_policy.call_args_list],
+                         [SERVER, CLIENT])
+
+    def test_overlap_refuses_unmanaged_or_unverified_controller(self):
+        self.enable_overlap()
+        for machine, blocked in ((ROOT, CHILD), (CHILD, SERVER)):
+            for kind in ('owner', 'verified'):
+                with self.subTest(machine=machine, kind=kind):
+                    self.events.clear()
+                    self.owners[machine] = 'absent' if kind == 'owner' else 'managed'
+                    self.verified[machine] = kind != 'verified'
+                    self.assertFalse(self.start(self.p))
+                    self.assertNotIn(('power', blocked), self.events)
+                    self.verified[machine] = True
+
+    def test_overlap_requires_full_cold_instance_and_exact_roster(self):
+        self.enable_overlap()
+        self.assertFalse(self.start(self.p, CLIENT))
+        self.p._running_instance_vms.return_value = [SERVER]
+        self.assertFalse(self.start(self.p))
+        self.p._running_instance_vms.return_value = []
+        self.p.management_hosts[CLIENT] = HOSTS[SERVER]
+        self.assertFalse(self.start(self.p))
+        self.p.management_hosts[CLIENT] = HOSTS[CLIENT]
+        self.p.goad_nomad_windows.remove(CLIENT)
+        self.assertFalse(self.start(self.p))
+        self.proc.run.assert_not_called()
+
+    def test_overlap_stops_before_next_power_on_if_route_fails(self):
+        self.enable_overlap()
+        self.p._enable_provisioning_routes.side_effect = [True, True, True, False]
+        self.assertFalse(self.start(self.p))
+        self.assertIn(('power', SERVER), self.events)
+        self.assertNotIn(('power', CLIENT), self.events)
+
+    def test_overlap_no_success_after_failed_member_power_or_readiness(self):
+        self.enable_overlap()
+        for failure in ('power', 'transport', 'policy', 'ready', 'route'):
+            with self.subTest(failure=failure):
+                self.proc.run.side_effect = lambda cmd, **kw: SimpleNamespace(
+                    returncode=int(failure == 'power' and cmd[-2] == CLIENT + '.vmx'))
+                self.p._wait_lab_winrm_ready.side_effect = lambda name, *a, **k: not (
+                    failure == 'transport' and name == CLIENT)
+                self.p._wait_installed_ad_ready.side_effect = lambda name, *a, **k: not (
+                    failure == 'ready' and name == SERVER)
+                self.p._ensure_installed_member_time_policy.side_effect = lambda name, *a: not (
+                    failure == 'policy' and name == SERVER)
+                self.p._enable_provisioning_routes.side_effect = [True]*5 + [failure != 'route']
+                self.assertFalse(self.start(self.p))
+                self.assertFalse(any('NORTH_MEMBERS_READY' in c.args[0] for c in self.log.success.call_args_list))
+
+    def test_overlap_does_not_spend_a_second_startup_budget(self):
+        self.enable_overlap()
+        def slow_power(cmd, **kwargs):
+            result = self.power(cmd, **kwargs)
+            if cmd[-2] == SERVER + '.vmx':
+                self.now += 900
+            return result
+        self.proc.run.side_effect = slow_power
+        self.assertFalse(self.start(self.p))
+        self.assertNotIn(('power', CLIENT), self.events)

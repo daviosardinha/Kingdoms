@@ -36,7 +36,7 @@ class TrialTests(unittest.TestCase):
         self.check_root_order('converge', {'require_root_convergence': True})
         script = poll_script('GOAD-DC01', DC['GOAD-DC01'][0], 'converge')
         self.assertIn("$action = 'converge'", script)
-        self.assertIn("'converge','warm' -and !$owned", script)
+        self.assertIn("$action -notin 'apply','restore','baseline' -and !$owned", script)
 
     @patch.dict(os.environ, NORTH_POLL_INSTANCE=INSTANCE)
     def check_root_order(self, mode, root_options):
@@ -137,10 +137,12 @@ class WrapperTests(unittest.TestCase):
 echo "$NORTH_POLL_TRIAL ${!#}" >> calls
 [[ ${!#} == stop ]] && exit 0
 if [[ $NORTH_POLL_TRIAL == pair && $FORMAT == pair ||
-      $NORTH_POLL_TRIAL == converge && $FORMAT != converge-no-pair ]]; then
+      $NORTH_POLL_TRIAL == converge && $FORMAT != converge-no-pair ||
+      $NORTH_POLL_TRIAL == overlap && $FORMAT != overlap-no-pair ]]; then
     echo '[+] NORTH_ROOT_PAIR|first=2026-12-17T09:03:38|second=2026-12-17T09:04:42|gate_s=55'
 fi
-if [[ $NORTH_POLL_TRIAL == converge && $FORMAT != converge-missing ]]; then
+if [[ $NORTH_POLL_TRIAL == converge && $FORMAT != converge-missing ||
+      $NORTH_POLL_TRIAL == overlap && $FORMAT != overlap-no-dispersion ]]; then
     value=4.0068902
     [[ $FORMAT == converge-high ]] && value=6.0000001
     echo "[+] NORTH_ROOT_CONVERGED|dispersion_s=$value|limit_s=6.0 "
@@ -151,6 +153,14 @@ fi
 for dc in KINGSLANDING WINTERFELL; do
     echo "NORTH_POLL_VERIFIED|$dc|$NORTH_POLL_TRIAL|min=6|max=6"
 done
+if [[ $NORTH_POLL_TRIAL == overlap ]]; then
+    [[ $FORMAT != overlap-missing ]] && echo 'NORTH_MEMBER_OVERLAP|elapsed_s=204'
+    [[ $FORMAT == overlap-early ]] && echo 'NORTH_MEMBERS_READY|elapsed_s=204'
+    echo 'NORTH_POLL_TIMING|GOAD-SRV02|gate_s=37.1|elapsed_s=256.1'
+    echo 'NORTH_POLL_TIMING|GOAD-WS01|gate_s=1.5|elapsed_s=258.8'
+    [[ $FORMAT != overlap-early ]] && echo 'NORTH_MEMBERS_READY|elapsed_s=259.1'
+    [[ $FORMAT != overlap-no-isolation ]] && echo 'NORTH_EXERCISE|stage=complete|elapsed_s=48'
+fi
 if [[ $FORMAT == wrapped ]]; then
     echo '[+] NORTH: GOAD-DC01 '
     echo 'KINGDOMS_DC_TIME_READY|acceptance=hold_converging|dispe'
@@ -187,13 +197,18 @@ echo COMPLETE_SAMPLES=1
                 ('0', '64', 'converge-high', 1), ('0', '64', 'converge-no-pair', 1),
                 ('0', '64', 'converge-duplicate', 1), ('0', '128', 'converge', 1),
                 ('1', '64', 'converge', 1), ('0', '64', 'converge-stopped', 0),
+                ('0', '64', 'overlap', 0), ('0', '64', 'overlap-stopped', 0),
+                ('0', '64', 'overlap-early', 1), ('0', '64', 'overlap-missing', 1),
+                ('0', '64', 'overlap-no-isolation', 1), ('0', '64', 'overlap-no-pair', 1),
+                ('0', '64', 'overlap-no-dispersion', 1), ('0', '128', 'overlap', 1),
+                ('1', '64', 'overlap', 1),
             ]:
                 env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp,
                            FAIL=fail, POLL=poll, FORMAT=fmt)
-                mode = fmt.split('-')[0] if fmt.startswith(('pair', 'converge')) else 'cold'
+                mode = fmt.split('-')[0] if fmt.startswith(('pair', 'converge', 'overlap')) else 'cold'
                 action = 'cycle' if mode == 'cold' else mode + '-cycle'
-                if fmt == 'converge-stopped':
-                    action = 'converge'
+                if fmt.endswith('-stopped'):
+                    action = mode
                 proc = subprocess.run(['bash', script, INSTANCE, action], cwd=tmp, env=env,
                                       capture_output=True, text=True, timeout=10)
                 self.assertEqual(proc.returncode, expected, proc.stdout+proc.stderr)
@@ -213,9 +228,46 @@ echo COMPLETE_SAMPLES=1
                         self.assertIn('GOAD-DC01 KINGDOMS_DC_TIME_READY|', rows)
                         if fmt == 'wrapped':
                             self.assertIn('dispersion_s=7.835342|poll_s=64', rows)
-                        if mode in ('pair', 'converge'):
+                        if mode in ('pair', 'converge', 'overlap'):
                             self.assertIn('NORTH_ROOT_PAIR|', rows)
-                        if mode == 'converge':
+                        if mode == 'overlap':
+                            self.assertIn('NORTH_EXERCISE|stage=complete', rows)
+                            self.assertIn('NORTH_MEMBER_OVERLAP|', rows)
+                            if Path('/proc/stat').exists():
+                                self.assertIn('host_boot_utc=', rows)
+                        if mode in ('converge', 'overlap'):
                             self.assertIn('NORTH_ROOT_CONVERGED|dispersion_s=4.0068902', rows)
                         for suffix in ('summary.txt', mode + '-start.log', 'samples/00-host-before.txt'):
                             self.assertTrue(any(x.endswith(suffix) for x in evidence.getnames()))
+
+    def test_isolation_timing_requires_success_and_only_appears_in_overlap(self):
+        # Exercise the actual Bash transition with VM, route and sudo calls stubbed.
+        source = (ROOT / 'scripts/lab-mode.sh').read_text().rsplit('main "$@"', 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '.goad-nomad-mode').write_text('exercise')
+            script = root / 'transition.sh'
+            script.write_text(source + r"""
+PROVIDER=$PWD
+sudo() { return 0; }
+verify_windows_layout() { return 0; }
+apply_router_policy() { return 0; }
+ensure_vm_nat_state() { return 0; }
+prove_isolated_guest_ready() { echo "checked=$1"; }
+verify_persistent_state() { [[ $FAIL != yes ]]; }
+set_state() { echo "state=$1"; }
+enter_exercise_mode
+""")
+            for mode, fail in [('overlap', 'no'), ('overlap', 'yes'), ('converge', 'no'), ('', 'no')]:
+                env = dict(os.environ, GOAD_LAB_PROFILE='NORTH', NORTH_POLL_TRIAL=mode, FAIL=fail)
+                proc = subprocess.run(['bash', str(script)], cwd=tmp, env=env, text=True,
+                                      capture_output=True, timeout=5)
+                self.assertEqual(proc.returncode == 0, fail == 'no', proc.stderr)
+                lines = proc.stdout.splitlines()
+                self.assertEqual([x.split('=')[1] for x in lines if x.startswith('checked=')],
+                                 ['GOAD-DC02', 'GOAD-SRV02', 'GOAD-WS01', 'GOAD-DC02', 'GOAD-DC01'])
+                stages = [x.split('|')[1].split('=')[1] for x in lines if x.startswith('NORTH_EXERCISE|')]
+                expected = ['preflight', 'routing', 'GOAD-SRV02', 'GOAD-WS01', 'GOAD-DC02', 'GOAD-DC01']
+                if fail == 'no':
+                    expected.append('complete')
+                self.assertEqual(stages, expected if mode == 'overlap' else [])

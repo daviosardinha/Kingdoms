@@ -7,7 +7,8 @@ DC = {
     'GOAD-DC01': ('10.4.20.10', 'KINGSLANDING', 'sevenkingdoms.local', 'NTP'),
     'GOAD-DC02': ('10.4.10.11', 'WINTERFELL', 'north.sevenkingdoms.local', 'NT5DS'),
 }
-PAIRED_TRIALS = ('pair', 'converge')
+PAIRED_TRIALS = ('pair', 'converge', 'overlap')
+MEMBERS = {'GOAD-SRV02': '10.4.10.22', 'GOAD-WS01': '10.4.10.31'}
 TRIALS = ('apply', 'restore', 'cold', *PAIRED_TRIALS, 'warm', 'baseline')
 # Experimental headroom for the roughly 8s added on the first child sample
 # in the three paired boots. This is separate from the common DC time policy.
@@ -60,6 +61,10 @@ def selected_trial(provider, vm_name):
             or provider.get_runtime_mode() != 'exercise'
             or any(provider.management_hosts.get(k) != v[0] for k, v in DC.items())):
         raise ValueError('expected full start of the selected NORTH exercise instance')
+    if action == 'overlap' and (
+            sorted(provider.goad_nomad_windows) != sorted([*DC, *MEMBERS])
+            or any(provider.management_hosts.get(k) != v for k, v in MEMBERS.items())):
+        raise ValueError('overlap requires the installed NORTH roster and both member endpoints')
     running = provider._running_instance_vms()
     if running is None:
         raise ValueError('VMware running state unavailable')
@@ -123,7 +128,7 @@ if ($owned -and (Get-ItemPropertyValue -Path $owner -Name NorthPollTrial) -cne $
 if ($old -notin 6,10 -or ($old -eq 6 -and !$owned)) { throw 'Unmanaged polling settings' }
 $target = 6
 if ($action -in 'restore','baseline') { $target = 10 }
-if ($action -in 'cold','pair','converge','warm' -and !$owned) { throw 'Apply the trial before measuring' }
+if ($action -notin 'apply','restore','baseline' -and !$owned) { throw 'Apply the trial before measuring' }
 if ($action -eq 'baseline' -and $owned) { throw 'Restore before baseline' }
 
 function Confirm-Poll([int]$value) {

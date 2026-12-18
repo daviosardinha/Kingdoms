@@ -20,6 +20,30 @@ All five full cold starts at `434b16f` reached exercise mode with verified 64-se
 
 The median was 5m45s. None met the five-minute target. These runs validate the explicit convergence mode. The automatic enrollment detection still needs a normal cold start on VMware. Root dispersion measures uncertainty. The reported phase offset is a separate measurement.
 
+## Measure concurrent member boots
+
+For the next measurement, save work on the five running NORTH VMs in exercise mode. Use the existing enrolled worktree. The runner checks the 64-second configuration, performs one normal shutdown and measures one cold boot.
+
+```bash
+bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware overlap-cycle
+```
+
+If all five VMs are already stopped, substitute `overlap`. Do not launch a separate collector. Both modes use the installed enrollment check and require positive proof on both DCs. The regular start and `converge` control keep the sequential member order.
+
+After WINTERFELL passes, the provider powers on SRV02 and then WS01 without waiting for SRV02's Windows startup to finish. VMware commands and route checks still run one at a time. Both guests must pass their individual management, domain and time checks. The original exercise-mode isolation procedure still runs in full. A failure can leave both members powered on, so inspect the last state in the log before retrying.
+
+Read `summary.txt` from the archive printed by the runner. Compare the time from WINTERFELL readiness through WS01 readiness with the sequential runs (about 78–97 seconds). Check the number of extra root polls separately. A slow parent can mask a faster member boot.
+
+| Evidence | Meaning |
+|---|---|
+| `host_boot_utc` | Kali boot time from Linux boot statistics when available |
+| `NORTH_MEMBER_OVERLAP` | Both member power-on and route checks have succeeded |
+| `NORTH_WINRM` | Time spent waiting for that guest's management endpoint when checked |
+| `NORTH_MEMBERS_READY` | Both members and the final route check passed |
+| `NORTH_EXERCISE` | Cumulative seconds since exercise transition began, recorded after preflight, routing, each guest and final state verification |
+
+Only the new measurement modes overlap member boots. The five earlier measurements do not establish the speed of this change.
+
 ## Test KINGSLANDING dispersion on Kali
 
 With the existing 64-second trial applied and all five VMs running in exercise mode, save guest work first. This checks the running configuration, stops NORTH once and measures a cold start.
@@ -40,7 +64,7 @@ The original two-sync trial at `e3f5f33` produced these measurements on 17 Decem
 
 WINTERFELL's first reading exceeded the parent reading by about eight seconds in these three runs. The experiment sets a **6-second ceiling** for KINGSLANDING's latest root dispersion, leaving roughly two seconds of margin below the existing 16-second child cutoff if that difference recurs. Three boots do not establish a fixed relationship between the two readings.
 
-`converge` requires the same two fresh, advancing router syncs as `pair`. When the second reading exceeds 6 seconds, it becomes the first reading of the next pair. Repeated timestamps cannot release WINTERFELL. Invalid samples, time regression and failed checks break the sequence. The 300-second root deadline stays fixed. If it expires, the start fails before WINTERFELL powers on. The child checks, time sources, 900-second overall dependency budget and normal startup behavior remain unchanged.
+`converge` requires the same two fresh, advancing router syncs as `pair`. When the second reading exceeds 6 seconds, it becomes the first reading of the next pair. Repeated timestamps cannot release WINTERFELL. Invalid samples, time regression and failed checks break the sequence. The 300-second root deadline stays fixed. If it expires, the start fails before WINTERFELL powers on. The child checks, time sources and 900-second overall dependency budget remain unchanged.
 
 Offline replay of the captured KINGSLANDING statuses with simulated AD readiness and clock selected sync 2 in runs 1 and 2. In run 3, syncs 2 and 3 still reported 8.184s. Sync 4 reported 0.857s, 128 seconds after sync 2. The five subsequent live boots are listed above.
 
@@ -74,6 +98,8 @@ The runner uses the repository's normal instance selection, WinRM and exercise i
 
 | Mode | Starting state | Operation |
 |---|---|---|
+| overlap-cycle | All five running after apply | Verify, stop once and measure overlapping member boots |
+| overlap | All stopped after apply | Measure overlapping member boots from a cold start |
 | converge-cycle | All five running after apply | Verify, stop once and collect a cold start with the KINGSLANDING dispersion check |
 | converge | All stopped after apply | Collect a cold start with the KINGSLANDING dispersion check |
 | pair-cycle | All five running after apply | Verify, stop once and collect a two-sync cold start |
@@ -95,7 +121,7 @@ bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware restore
 
 ## Scope and evaluation
 
-The polling change requires the expected hostname, domain, DC role, provider type and local MinPollInterval=6, MaxPollInterval=10. It changes only the maximum exponent to 6 and records ownership in HKLM\\SOFTWARE\\Kingdoms, value NorthPollTrial. The trial refuses custom or policy-controlled polling settings. The additional ceiling in `converge` applies only to the host's startup decision. Windows time sources, signature checks and time quality settings remain unchanged. No service restart or forced DC resync. W32Time reload is verified. Per-DC changes are sequential and do not form a transaction across guests.
+The polling change requires the expected hostname, domain, DC role, provider type and local MinPollInterval=6, MaxPollInterval=10. It changes only the maximum exponent to 6 and records ownership in HKLM\\SOFTWARE\\Kingdoms, value NorthPollTrial. The trial refuses custom or policy-controlled polling settings. The additional dispersion ceiling applies only to the host's startup decision. Windows time sources, signature checks and time quality settings remain unchanged. No service restart or forced DC resync. W32Time reload is verified. Per-DC changes are sequential and do not form a transaction across guests.
 
 The trial keeps PR #131's 271-second maximum extension observed at a 128-second poll, subject to the same remaining budget, AD proof, signed time progress and actual sample freshness. Unenrolled launches retain #131's original calculation. Use the wrapper for measurements. The collector cadence is independent of W32Time polling.
 
