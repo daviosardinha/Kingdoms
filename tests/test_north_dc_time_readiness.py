@@ -30,6 +30,16 @@ class DcTimeReadinessTests(unittest.TestCase):
         result = self.child(HEALTHY)
         self.assertTrue(result.ready, result.detail)
         self.assertIn("stratum=5", result.detail)
+        self.assertEqual(result.dispersion_seconds, 0.1706147)
+
+    def test_small_offset_cannot_override_child_dispersion(self):
+        status = (HEALTHY.replace("0.1706147", "16.0511383").replace("0.0980832", "-0.002075")
+                  .replace("8 (256s)", "6 (64s)").replace("71.4939711", "62.978"))
+        result = self.child(status)
+        self.assertFalse(result.ready)
+        self.assertIn("dispersion_saturated", result.detail)
+        self.assertIsNone(result.dispersion_seconds)
+        self.assertEqual(result.retry_poll, 64)
 
     def test_root_accepts_exact_router_forms_without_domain_signature(self):
         for peer in ("10.4.20.1", "10.4.20.1,0x8"):

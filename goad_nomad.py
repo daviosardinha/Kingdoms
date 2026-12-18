@@ -856,8 +856,23 @@ def _dispatch_task(goad, args):
             or args.ansible_only is not None):
         Log.error('prepare-north accepts no instance or provisioning override')
         return 1
+    # Polling changes require an explicit full start. A failed load must
+    # never select a different lab for a configuration change.
+    if os.getenv('NORTH_POLL_TRIAL'):
+        Log.error('Experimental polling modes are unavailable on this branch')
+        return 1
+    configure_polling = os.getenv('NORTH_POLL_PROFILE')
+    if configure_polling and (
+            args.task != 'start' or args.lab != 'NORTH' or args.provider != 'vmware'
+            or not args.instance or args.instance != os.getenv('NORTH_POLL_INSTANCE')
+            or args.run_playbook is not None or args.ansible_only is not None):
+        Log.error('NORTH polling requires a full start of the selected VMware instance')
+        return 1
     if args.instance is not None:
         goad.do_load(args.instance)
+    if configure_polling and goad.lab_manager.get_current_instance_id() != args.instance:
+        Log.error('NORTH polling refused: selected instance mismatch')
+        return 1
 
     if args.run_playbook is not None or args.ansible_only is not None:
         if args.instance is None:
