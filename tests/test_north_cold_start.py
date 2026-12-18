@@ -69,10 +69,17 @@ class InstalledColdStart(unittest.TestCase):
                 if isinstance(result, Exception):
                     raise result
                 data = f'NORTH_POLL_OWNER|{name}|{result}'
+            elif 'NORTH_ROOT_STAGED|' in script or 'NORTH_ROOT_RESTORED|' in script:
+                self.assertEqual(machine, ROOT)
+                action = script.split("'")[1]
+                self.record('change', action)
+                data = ('NORTH_ROOT_STAGED|next_boot_s=16' if action == 'prepare16'
+                        else 'NORTH_ROOT_RESTORED|poll_s=64')
             else:
                 self.record('verified', machine)
                 action = script.split("'")[1]
-                data = f'NORTH_POLL_VERIFIED|{name}|{action}|min=6|max=6' if self.verified[machine] else ''
+                value = 4 if action == 'root16' and machine == ROOT else 6
+                data = f'NORTH_POLL_VERIFIED|{name}|{action}|min={value}|max={value}' if self.verified[machine] else ''
             return SimpleNamespace(status_code=0, std_out=data.encode(), std_err=b'')
         return SimpleNamespace(run_ps=run)
 
@@ -210,6 +217,70 @@ class InstalledColdStart(unittest.TestCase):
         self.assertEqual(calls[1].kwargs, dict(timeout=600, fixed_poll=True))
         self.assertEqual([c.args[0] for c in self.p._ensure_installed_member_time_policy.call_args_list],
                          [SERVER, CLIENT])
+
+    def test_root16_stages_only_after_warm_verification_and_restores_before_recheck(self):
+        os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='prepare16')
+        self.p._running_instance_vms.return_value = ROSTER + ['GOAD-ROUTER']
+        self.verified[CHILD] = False
+        self.assertFalse(self.start(self.p))
+        self.assertNotIn(('change', 'prepare16'), self.events)
+        self.verified[CHILD] = True
+        self.assertTrue(self.start(self.p))
+        self.assertEqual(self.events[-1], ('change', 'prepare16'))
+        self.assertIn(('ready', CLIENT), self.events)
+        self.events.clear()
+        os.environ['NORTH_POLL_TRIAL'] = 'finish16'
+        self.assertTrue(self.start(self.p))
+        self.assertLess(self.events.index(('change', 'finish16')), self.events.index(('ready', ROOT)))
+        self.proc.run.assert_not_called()
+
+    def test_root16_cold_measurement_keeps_child_on_64_and_preserves_overlap(self):
+        os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='root16')
+        self.assertTrue(self.start(self.p))
+        calls = self.p._wait_installed_ad_ready.call_args_list
+        self.assertEqual(calls[0].kwargs, dict(timeout=540, root_power_on=10,
+                                              require_root_convergence=True, expected_poll=16))
+        self.assertEqual(calls[1].kwargs, dict(timeout=600, fixed_poll=True, expected_poll=64))
+        self.assertLess(self.events.index(('verified', ROOT)), self.events.index(('power', CHILD)))
+        self.assertLess(self.events.index(('verified', CHILD)), self.events.index(('power', SERVER)))
+        self.assertLess(self.events.index(('power', CLIENT)), self.events.index(('transport', SERVER)))
+        self.assertFalse(any(action == 'change' for action, _ in self.events))
+
+    def test_root16_missing_enrollment_or_wrong_proof_blocks_child(self):
+        os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='root16')
+        for owner, verified in [('absent', True), ('managed', False)]:
+            self.owners[ROOT], self.verified[ROOT] = owner, verified
+            self.assertFalse(self.start(self.p))
+            self.assertNotIn(('power', CHILD), self.events)
+            self.assertEqual(('change', 'finish16') in self.events, owner == 'managed')
+
+    def test_controller_timeout_restores_staged_setting_and_still_fails(self):
+        os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='root16')
+        for failed, blocked in ((ROOT, CHILD), (CHILD, SERVER)):
+            self.events.clear()
+            self.p._wait_installed_ad_ready.side_effect = lambda name, *a, **k: name != failed
+            self.assertFalse(self.start(self.p))
+            self.assertIn(('change', 'finish16'), self.events)
+            self.assertNotIn(('power', blocked), self.events)
+
+    def test_root16_auto_restore_never_starts_missing_guests(self):
+        os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='finish16')
+        partial = ['GOAD-ROUTER', ROOT]
+        self.p._running_instance_vms.return_value = partial
+        self.assertFalse(self.start(self.p))
+        self.p._bring_up_router.assert_not_called()
+        self.p._running_instance_vms.side_effect = [ROSTER + ['GOAD-ROUTER'], partial]
+        self.assertFalse(self.start(self.p))
+        self.proc.run.assert_not_called()
+        self.assertNotIn(('change', 'finish16'), self.events)
+
+    def test_root64_manual_recovery_rechecks_before_child_boot(self):
+        os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='root64')
+        self.p._running_instance_vms.return_value = ['GOAD-ROUTER', ROOT]
+        self.assertTrue(self.start(self.p))
+        self.assertLess(self.events.index(('change', 'root64')), self.events.index(('owner', ROOT)))
+        self.assertLess(self.events.index(('verified', ROOT)), self.events.index(('power', CHILD)))
+        self.assertTrue(self.p._wait_installed_ad_ready.call_args_list[0].kwargs['require_root_convergence'])
 
     def test_overlap_refuses_unmanaged_or_unverified_controller(self):
         self.enable_overlap()

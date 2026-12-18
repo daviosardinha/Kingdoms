@@ -1,5 +1,6 @@
 """Offline checks for the opt-in NORTH poll experiment, no live VMware or WinRM."""
 import ast
+import base64
 import os
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from goad.north_dc_poll_trial import DC, check_dc, poll_script, selected_trial
+from goad.north_dc_poll_trial import DC, TRIALS, change_root_poll, check_dc, poll_script, selected_trial
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTANCE = 'cd34fb-north-vmware'
@@ -36,7 +37,7 @@ class TrialTests(unittest.TestCase):
         self.check_root_order('converge', {'require_root_convergence': True})
         script = poll_script('GOAD-DC01', DC['GOAD-DC01'][0], 'converge')
         self.assertIn("$action = 'converge'", script)
-        self.assertIn("$action -notin 'apply','restore','baseline' -and !$owned", script)
+        self.assertIn("(!$baseline -and !$owned)", script)
 
     @patch.dict(os.environ, NORTH_POLL_INSTANCE=INSTANCE)
     def check_root_order(self, mode, root_options):
@@ -107,6 +108,56 @@ class TrialTests(unittest.TestCase):
         for token in ('/resync', '/rediscover', 'Restart-Service', 'Set-Date', 'Set-ItemProperty -Path $config -Name Min'):
             self.assertNotIn(token, ps)
 
+    def test_bounded_commands_and_read_only_verification(self):
+        for action in TRIALS:
+            for machine, (host, *_) in DC.items():
+                script = poll_script(machine, host, action)
+                self.assertLess(len(base64.b64encode(script.encode('utf-16-le'))), 8050)
+                if action not in ('apply', 'restore'):
+                    for op in ('Set-ItemProperty', 'Remove-ItemProperty', 'New-Item', '/config /update'):
+                        self.assertNotIn(op, script)
+
+    def test_root16_configuration_proof_is_specific_to_dc01(self):
+        run = self.provider._lab_winrm_session.return_value.run_ps
+        for machine, expected in (('GOAD-DC01', 4), ('GOAD-DC02', 6)):
+            address, name, _, _ = DC[machine]
+            for value in (4, 6):
+                marker = f'NORTH_POLL_VERIFIED|{name}|root16|min={value}|max={value}'
+                run.return_value = Mock(status_code=0, std_out=marker.encode(), std_err=b'')
+                self.assertEqual(check_dc(self.provider, machine, address, 'root16', Mock()), value == expected)
+
+    def test_root_change_proofs_and_rollback_guards(self):
+        run = self.provider._lab_winrm_session.return_value.run_ps
+        for action, marker in (('prepare16', b'NORTH_ROOT_STAGED|next_boot_s=16'),
+                               ('finish16', b'NORTH_ROOT_RESTORED|poll_s=64'),
+                               ('root64', b'NORTH_ROOT_RESTORED|poll_s=64')):
+            for rc, data, ok in [(0, marker, True), (1, marker, False), (0, marker + b'0', False), (0, b'', False)]:
+                run.return_value = Mock(status_code=rc, std_out=data, std_err=b'')
+                self.assertEqual(change_root_poll(self.provider, action, Mock()), ok)
+            script = run.call_args.args[0]
+            self.assertIn("$expected = 'KINGSLANDING'", script)
+            self.assertLess(len(base64.b64encode(script.encode('utf-16-le'))), 8050)
+            for guard in ('Group Policy', 'DC identity mismatch', 'Root marker mismatch', 'Expected the NORTH router peer'):
+                self.assertLess(script.index(guard), script.index('Set-ItemProperty'))
+            if action == 'prepare16':
+                self.assertLess(script.index('New-ItemProperty'), script.index('MinPollInterval -Value 4'))
+                self.assertLess(script.index('MinPollInterval -Value 4'), script.index('MaxPollInterval -Value 4'))
+                self.assertNotIn('/config /update', script)
+            else:
+                self.assertIn("4/4','4/6','6/6", script)
+                self.assertNotIn('PollInterval -Value 4', script)
+                self.assertLess(script.index('/config /update'), script.index('Confirm-Poll 6'))
+            self.assertLess(script.index('MaxPollInterval -Value 6'), script.index('MinPollInterval -Value 6'))
+            self.assertLess(script.index('Confirm-Poll 6'), script.index('Remove-ItemProperty'))
+            self.assertNotIn('Remove-ItemProperty -Path $owner -Name NorthPollTrial', script)
+            for token in ('/resync', 'Restart-Service', 'Set-Date'):
+                self.assertNotIn(token, script)
+        run.reset_mock()
+        self.assertFalse(change_root_poll(self.provider, 'root16', Mock()))
+        self.provider.management_hosts['GOAD-DC01'] = DC['GOAD-DC02'][0]
+        self.assertFalse(change_root_poll(self.provider, 'prepare16', Mock()))
+        run.assert_not_called()
+
     @patch.dict(os.environ, ENV)
     def test_wrong_load_prevents_stop(self):
         source = ROOT / 'goad_nomad.py'
@@ -136,6 +187,22 @@ class WrapperTests(unittest.TestCase):
             (root / 'goad.sh').write_text("""
 echo "$NORTH_POLL_TRIAL ${!#}" >> calls
 [[ ${!#} == stop ]] && exit 0
+root_poll=64
+case "$NORTH_POLL_TRIAL" in
+    prepare16) [[ $FORMAT != root16-stage ]] && echo 'NORTH_ROOT_STAGED|next_boot_s=16' ;;
+    root16)
+        [[ $FORMAT == root16-failed ]] && exit 7
+        if [[ $FORMAT == root16-reverted ]]; then
+            echo 'NORTH_ROOT_RESTORED|poll_s=64'
+            exit 1
+        fi
+        [[ $FORMAT == root16-ignored ]] || root_poll=16
+        [[ $FORMAT == root16-child ]] && POLL=16 ;;
+    finish16|root64)
+        [[ $FORMAT == root16-restore ]] && exit 1
+        [[ $FORMAT != root16-unproven ]] && echo 'NORTH_ROOT_RESTORED|poll_s=64'
+        [[ $FORMAT == root16-live ]] && root_poll=16 ;;
+esac
 if [[ $FORMAT == overlap-timeout ]]; then
     echo 'NORTH_ROOT_WAIT|local=2026-12-17T23:50:17|dispersion_s=8.007239|limit_s=6.0'
     echo 'NORTH_ROOT_GRACE|extra_s=207|gate_limit_s=507'
@@ -144,11 +211,13 @@ if [[ $FORMAT == overlap-timeout ]]; then
 fi
 if [[ $NORTH_POLL_TRIAL == pair && $FORMAT == pair ||
       $NORTH_POLL_TRIAL == converge && $FORMAT != converge-no-pair ||
-      $NORTH_POLL_TRIAL == overlap && $FORMAT != overlap-no-pair ]]; then
+      $NORTH_POLL_TRIAL == overlap && $FORMAT != overlap-no-pair ||
+      $NORTH_POLL_TRIAL == root16 && $FORMAT != root16-no-pair ]]; then
     echo '[+] NORTH_ROOT_PAIR|first=2026-12-17T09:03:38|second=2026-12-17T09:04:42|gate_s=55'
 fi
 if [[ $NORTH_POLL_TRIAL == converge && $FORMAT != converge-missing ||
-      $NORTH_POLL_TRIAL == overlap && $FORMAT != overlap-no-dispersion ]]; then
+      $NORTH_POLL_TRIAL == overlap && $FORMAT != overlap-no-dispersion ||
+      $NORTH_POLL_TRIAL == root16 && $FORMAT != root16-no-dispersion ]]; then
     value=4.0068902
     [[ $FORMAT == converge-high ]] && value=6.0000001
     echo "[+] NORTH_ROOT_CONVERGED|dispersion_s=$value|limit_s=6.0 "
@@ -157,15 +226,17 @@ if [[ $NORTH_POLL_TRIAL == converge && $FORMAT != converge-missing ||
     fi
 fi
 for dc in KINGSLANDING WINTERFELL; do
-    echo "NORTH_POLL_VERIFIED|$dc|$NORTH_POLL_TRIAL|min=6|max=6"
+    v=6
+    [[ $dc == KINGSLANDING && $NORTH_POLL_TRIAL == root16 ]] && v=4
+    echo "NORTH_POLL_VERIFIED|$dc|$NORTH_POLL_TRIAL|min=$v|max=$v"
 done
-if [[ $NORTH_POLL_TRIAL == overlap ]]; then
+if [[ $NORTH_POLL_TRIAL == overlap || $NORTH_POLL_TRIAL == root16 ]]; then
     [[ $FORMAT != overlap-missing ]] && echo 'NORTH_MEMBER_OVERLAP|elapsed_s=204'
     [[ $FORMAT == overlap-early ]] && echo 'NORTH_MEMBERS_READY|elapsed_s=204'
     echo 'NORTH_POLL_TIMING|GOAD-SRV02|gate_s=37.1|elapsed_s=256.1'
     echo 'NORTH_POLL_TIMING|GOAD-WS01|gate_s=1.5|elapsed_s=258.8'
     [[ $FORMAT != overlap-early ]] && echo 'NORTH_MEMBERS_READY|elapsed_s=259.1'
-    [[ $FORMAT != overlap-no-isolation ]] && echo 'NORTH_EXERCISE|stage=complete|elapsed_s=48'
+    [[ $FORMAT != overlap-no-isolation && $FORMAT != root16-no-isolation ]] && echo 'NORTH_EXERCISE|stage=complete|elapsed_s=48'
 fi
 if [[ $FORMAT == wrapped ]]; then
     echo '[+] NORTH: GOAD-DC01 '
@@ -180,7 +251,7 @@ elif [[ $FORMAT == missing ]]; then
     echo 'KINGDOMS_DC_TIME_PENDING|poll_s=64'
     echo '[+] NORTH: GOAD-DC02 KINGDOMS_DC_TIME_READY|poll_s=64'
 else
-    echo 'GOAD-DC01 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=64'
+    echo "GOAD-DC01 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=$root_poll"
     echo "GOAD-DC02 KINGDOMS_DC_TIME_READY|acceptance=sync|poll_s=$POLL|source_flags=8"
 fi
 echo 'segmented lab started and readiness verified'
@@ -208,12 +279,19 @@ echo COMPLETE_SAMPLES=1
                 ('0', '64', 'overlap-no-isolation', 1), ('0', '64', 'overlap-no-pair', 1),
                 ('0', '64', 'overlap-no-dispersion', 1), ('0', '128', 'overlap', 1),
                 ('1', '64', 'overlap', 1), ('0', '64', 'overlap-timeout', 1),
+                ('0', '64', 'root16', 0), ('0', '64', 'root16-stage', 1),
+                ('0', '64', 'root16-ignored', 1), ('0', '64', 'root16-child', 1),
+                ('0', '64', 'root16-failed', 7), ('0', '64', 'root16-restore', 1),
+                ('0', '64', 'root16-reverted', 1),
+                ('0', '64', 'root16-live', 1), ('0', '64', 'root16-unproven', 1),
+                ('0', '64', 'root16-no-pair', 1), ('0', '64', 'root16-no-dispersion', 1),
+                ('0', '64', 'root16-no-isolation', 1), ('0', '64', 'root64', 0),
             ]:
                 env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp,
                            FAIL=fail, POLL=poll, FORMAT=fmt)
-                mode = fmt.split('-')[0] if fmt.startswith(('pair', 'converge', 'overlap')) else 'cold'
+                mode = fmt.split('-')[0] if fmt.startswith(('pair', 'converge', 'overlap', 'root16', 'root64')) else 'cold'
                 action = 'cycle' if mode == 'cold' else mode + '-cycle'
-                if fmt.endswith(('-stopped', '-timeout')):
+                if fmt.endswith(('-stopped', '-timeout')) or mode == 'root64':
                     action = mode
                 proc = subprocess.run(['bash', script, INSTANCE, action], cwd=tmp, env=env,
                                       capture_output=True, text=True, timeout=10)
@@ -224,7 +302,13 @@ echo COMPLETE_SAMPLES=1
                 if action.endswith('cycle'):
                     expected_calls = ([setup + ' start'] if fail == '1' else
                                       [setup + ' start', setup + ' stop'] + expected_calls)
-                self.assertEqual(calls, expected_calls)
+                if mode == 'root16':
+                    expected_calls = ['prepare16 start']
+                    if fmt != 'root16-stage':
+                        expected_calls += ['prepare16 stop', 'root16 start']
+                        if fmt != 'root16-reverted':
+                            expected_calls.append('finish16 start')
+                self.assertEqual(calls, expected_calls, fmt)
                 (root / 'calls').unlink()
                 if fmt == 'overlap-timeout':
                     archive = proc.stdout.split('Evidence: ')[-1].splitlines()[0]
@@ -250,7 +334,14 @@ echo COMPLETE_SAMPLES=1
                                 self.assertIn('host_boot_utc=', rows)
                         if mode in ('converge', 'overlap'):
                             self.assertIn('NORTH_ROOT_CONVERGED|dispersion_s=4.0068902', rows)
-                        for suffix in ('summary.txt', mode + '-start.log', 'samples/00-host-before.txt'):
+                        if mode == 'root16':
+                            self.assertIn('NORTH_ROOT_RESTORED|poll_s=64', rows)
+                            self.assertIn('DC01 reported 16s and DC02 reported 64s', rows)
+                            self.assertIn('trial_rc=0', rows)
+                        suffixes = ['summary.txt', mode + '-start.log']
+                        if mode != 'root64':
+                            suffixes.append('samples/00-host-before.txt')
+                        for suffix in suffixes:
                             self.assertTrue(any(x.endswith(suffix) for x in evidence.getnames()))
 
     def test_isolation_timing_requires_success_and_only_appears_in_overlap(self):
@@ -271,7 +362,8 @@ verify_persistent_state() { [[ $FAIL != yes ]]; }
 set_state() { echo "state=$1"; }
 enter_exercise_mode
 """)
-            for mode, fail in [('overlap', 'no'), ('overlap', 'yes'), ('converge', 'no'), ('', 'no')]:
+            for mode, fail in [('overlap', 'no'), ('overlap', 'yes'), ('root16', 'no'),
+                               ('root16', 'yes'), ('converge', 'no'), ('', 'no')]:
                 env = dict(os.environ, GOAD_LAB_PROFILE='NORTH', NORTH_POLL_TRIAL=mode, FAIL=fail)
                 proc = subprocess.run(['bash', str(script)], cwd=tmp, env=env, text=True,
                                       capture_output=True, timeout=5)
@@ -283,4 +375,4 @@ enter_exercise_mode
                 expected = ['preflight', 'routing', 'GOAD-SRV02', 'GOAD-WS01', 'GOAD-DC02', 'GOAD-DC01']
                 if fail == 'no':
                     expected.append('complete')
-                self.assertEqual(stages, expected if mode == 'overlap' else [])
+                self.assertEqual(stages, expected if mode in ('overlap', 'root16') else [])

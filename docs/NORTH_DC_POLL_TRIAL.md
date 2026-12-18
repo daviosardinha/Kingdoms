@@ -26,6 +26,36 @@ Five distinct cold starts on `8850283` passed both DC and member checks and fini
 
 Compared with the five sequential controls, median member time fell from 94.9s to 43.0s. Mean cold time fell from 379.8s to 362.8s, while median cold time rose from 345s to 364s. Four concurrent runs needed extra root polls. Only one met the five-minute target. None used the extended root wait. These measurements used the explicit overlap mode. A live ordinary start still needs verification.
 
+## Measure one cold start with a 16-second DC01 poll
+
+This opt-in experiment tests whether KINGSLANDING can reach the same dispersion limit sooner. The measured 64-second runs needed two to four syncs. The effect of a shorter poll on W32Time and total boot time still needs a live measurement. The normal start keeps the existing polling settings.
+
+Start with all five enrolled NORTH guests running in exercise mode. Save your work. The runner stops this instance once, measures its cold start, and performs a separate warm check to return DC01 to 64 seconds. Let the runner finish and print the archive path.
+
+```bash
+bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware root16-cycle
+```
+
+| Phase in summary.txt | Required evidence |
+|---|---|
+| `prepare16` | Both enrolled DCs report 64 seconds, guest checks pass and `NORTH_ROOT_STAGED` confirms the next boot setting. |
+| `root16` | DC01 reports 16 seconds and DC02 reports 64 seconds. Two advancing router syncs, dispersion at most 6 seconds, authenticated child time, both members and exercise isolation must pass. |
+| `finish16` | `NORTH_ROOT_RESTORED`, a 64-second status on each DC and successful exercise readiness. The complete trial ends with `trial_rc=0`. |
+
+Use the `root16 start` elapsed time for comparison with the five concurrent runs. Setup, shutdown and the final warm check are timed separately. The experiment keeps the 900-second dependency budget. The maximum extra wait after 300 seconds is three actual polls plus 15 seconds, subject to the same progress and remaining time checks. Repeated timestamps do not advance readiness.
+
+Only DC01's local MinPollInterval and MaxPollInterval change from 6/6 to 4/4 for the reboot. Windows uses [base-two polling exponents](https://learn.microsoft.com/en-us/windows-server/networking/windows-time-service/configuring-systems-for-high-accuracy). The 16-second setting is a NORTH experiment. The existing peer, DC02 configuration and time quality thresholds stay unchanged. A separate `NorthRoot16` registry value identifies the staged settings. The runner checks the actual reported poll periods in addition to the configuration values. It never forces a DC resync.
+
+### Recover from an interrupted 16-second trial
+
+The staged settings persist until restored. On a controller readiness failure the provider attempts to return DC01 to 64 seconds before closing the management route. The automatic warm check requires all five VMs running. An interruption, a partial boot or a lost connection can leave the trial active. If restoration is unconfirmed, use the following command on this revision before other tests or changing checkouts. It can start stopped guests.
+
+```bash
+bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware root64
+```
+
+Check for `NORTH_ROOT_RESTORED`, 64-second readings on both DCs and `trial_rc=0`. Recovery accepts only the recorded DC01 transition states or an already restored 6/6 enrollment. The older `restore` command removes the entire 64-second enrollment and should only be used for that purpose after recovery.
+
 ### 18 December 2026 cold start and retry
 
 The first `overlap-cycle` at `f0fb1f1` passed the warm check in 64 seconds. The cold start failed after 390 seconds, including cleanup. KINGSLANDING reported five successful router syncs at 64-second intervals. All five reported 8.007239 seconds of root dispersion. The last observed phase offset was 0.0163981 seconds. The 300-second readiness window closed before a sixth sync was observed. Cleanup removed the owned route and restored exercise isolation. WINTERFELL and both members stayed off, so this run gives no member boot timing.
@@ -132,6 +162,8 @@ The runner uses the repository's normal instance selection, WinRM and exercise i
 
 | Mode | Starting state | Operation |
 |---|---|---|
+| root16-cycle | All five running after apply | Test DC01 at 16 seconds once, then return to the enrolled 64-second setting |
+| root64 | Installed enrolled exercise instance | Recover DC01 after an interrupted 16-second trial and verify the lab |
 | overlap-cycle | All five running after apply | Verify, stop once and measure overlapping member boots |
 | overlap | All stopped after apply | Measure overlapping member boots from a cold start |
 | converge-cycle | All five running after apply | Verify, stop once and collect a cold start with the KINGSLANDING dispersion check |
@@ -155,7 +187,7 @@ bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware restore
 
 ## Scope and evaluation
 
-The polling change requires the expected hostname, domain, DC role, provider type and local MinPollInterval=6, MaxPollInterval=10. It changes only the maximum exponent to 6 and records ownership in HKLM\\SOFTWARE\\Kingdoms, value NorthPollTrial. The trial refuses custom or policy-controlled polling settings. The additional dispersion ceiling applies only to the host's startup decision. Windows time sources, signature checks and time quality settings remain unchanged. No service restart or forced DC resync. W32Time reload is verified. Per-DC changes are sequential and do not form a transaction across guests.
+The original 64-second enrollment requires the expected hostname, domain, DC role, provider type and local MinPollInterval=6, MaxPollInterval=10. It changes only the maximum exponent to 6 and records ownership in HKLM\\SOFTWARE\\Kingdoms, value NorthPollTrial. The trial refuses custom or policy-controlled polling settings. The additional dispersion ceiling applies only to the host's startup decision. Windows time sources, signature checks and time quality settings remain unchanged. No service restart or forced DC resync. W32Time reload is verified. Per-DC changes are sequential and do not form a transaction across guests.
 
 The trial keeps PR #131's 271-second maximum extension observed at a 128-second poll, subject to the same remaining budget, AD proof, signed time progress and actual sample freshness. Unenrolled launches retain #131's original calculation. Use the wrapper for measurements. The collector cadence is independent of W32Time polling.
 

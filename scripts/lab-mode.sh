@@ -1158,7 +1158,7 @@ prove_isolated_guest_ready() (
 
 # Elapsed stage boundaries for the installed NORTH member timing experiment.
 north_exercise_timing() {
-    if [[ "$GOAD_LAB_PROFILE" == NORTH && ${NORTH_POLL_TRIAL:-} == overlap ]]; then
+    if [[ "$GOAD_LAB_PROFILE" == NORTH && ${NORTH_POLL_TRIAL:-} =~ ^(overlap|root16)$ ]]; then
         printf 'NORTH_EXERCISE|stage=%s|elapsed_s=%s\n' "$1" "$((SECONDS - exercise_started))"
     fi
 }

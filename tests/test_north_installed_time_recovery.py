@@ -20,7 +20,8 @@ REQUESTED = reply("KINGDOMS_INSTALLED_TIME_REDISCOVER_REQUESTED|rc=0")
 
 class InstalledTimeRecoveryTests(unittest.TestCase):
     def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300,
-                  fixed_poll=False, root_power_on=None, require_root_convergence=False):
+                  fixed_poll=False, root_power_on=None, require_root_convergence=False,
+                  expected_poll=None):
         tree = ast.parse(PATH.read_text())
         method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                       and n.name == "_wait_installed_ad_ready")
@@ -35,7 +36,8 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         run.side_effect = replies
         ok = namespace[method.name](obj, machine, "10.4.10.22", timeout, fixed_poll=fixed_poll,
                                     root_power_on=root_power_on,
-                                    require_root_convergence=require_root_convergence)
+                                    require_root_convergence=require_root_convergence,
+                                    expected_poll=expected_poll)
         self.log = namespace["Log"]
         return ok, [c.args[0] for c in run.call_args_list]
 
@@ -69,6 +71,40 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
                                              timeout=15, require_root_convergence=True)
                 self.assertTrue(ok)
                 self.assertEqual(len(scripts), 2)
+
+    def test_root16_requires_two_fresh_16s_observations_and_low_dispersion(self):
+        def short(t, age="3.0", value="1.2"):
+            raw = self.root_sample(t, age, value).std_out.decode()
+            return reply(raw.replace("6 (64s)", "4 (16s)"))
+
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=15,
+                    require_root_convergence=True, expected_poll=16)
+        first = short("12:43:27", value="8.1")
+        second = short("12:43:43", value="6.0000001")
+        third = short("12:43:59")
+        ok, scripts = self.run_probe([first, second, third], **opts)
+        self.assertTrue(ok)
+        self.assertEqual(len(scripts), 3)
+        self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+        for bad in (short("12:43:43", age="16.01"), self.root_sample("12:43:43"),
+                    short("12:43:26"), READY, OSError("down")):
+            self.assertFalse(self.run_probe([first, bad, third], **opts)[0])
+        self.assertFalse(self.run_probe([first, second, short("12:43:43")], **opts)[0])
+        self.assertFalse(self.run_probe([first, second, third], **dict(opts, expected_poll=None))[0])
+
+    def test_short_poll_cannot_apply_to_child_or_unpaired_root(self):
+        for machine, start, convergence in (("GOAD-DC02", None, False), ("GOAD-DC01", None, False),
+                                            ("GOAD-DC01", -70, False)):
+            self.assertEqual(self.run_probe([READY], machine=machine, expected_poll=16,
+                                            root_power_on=start, require_root_convergence=convergence),
+                             (False, []))
+
+    def test_restore_waits_for_actual_64s_status(self):
+        raw = self.root_sample("12:43:27").std_out.decode()
+        fast = reply(raw.replace("6 (64s)", "4 (16s)"))
+        opts = dict(machine="GOAD-DC01", timeout=10, expected_poll=64)
+        self.assertFalse(self.run_probe([fast, fast], **opts)[0])
+        self.assertTrue(self.run_probe([fast, reply(raw)], **opts)[0])
 
     def test_convergence_compares_unrounded_value_and_ignores_rereads(self):
         opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=15,
