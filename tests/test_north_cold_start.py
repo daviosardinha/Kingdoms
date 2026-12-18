@@ -79,7 +79,7 @@ class InstalledColdStart(unittest.TestCase):
     def test_normal_cold_start_honours_owned_settings(self):
         self.assertTrue(self.start(self.p))
         calls = self.p._wait_installed_ad_ready.call_args_list
-        self.assertEqual(calls[0].kwargs, dict(timeout=300, root_power_on=10, require_root_convergence=True))
+        self.assertEqual(calls[0].kwargs, dict(timeout=540, root_power_on=10, require_root_convergence=True))
         self.assertEqual(calls[1].kwargs, dict(timeout=600, fixed_poll=True))
         self.assertLess(self.events.index(('verified', ROOT)), self.events.index(('power', CHILD)))
         self.assertLess(self.events.index(('verified', CHILD)), self.events.index(('power', SERVER)))
@@ -124,11 +124,33 @@ class InstalledColdStart(unittest.TestCase):
             installed_poll_owned(self.p, ROOT, HOSTS[CHILD])
         self.assertEqual(run.call_count, 1)
 
-    def test_no_discovery_outside_full_cold_exercise_start(self):
+    def test_retry_with_only_router_and_root_up_keeps_convergence_proof(self):
+        self.p._running_instance_vms.return_value = ['GOAD-ROUTER', ROOT]
+        self.p._wait_installed_ad_ready.side_effect = [False]
+        self.assertFalse(self.start(self.p))
+        self.assertIn(('owner', ROOT), self.events)
+        self.p._wait_installed_ad_ready.assert_called_once_with(
+            ROOT, HOSTS[ROOT], timeout=540, root_power_on=10, require_root_convergence=True)
+        self.proc.run.assert_not_called()
+
+    def test_slow_winrm_reduces_root_allowance_before_downstream_stages(self):
+        self.enable_overlap()
+        for elapsed, budget in ((60, 480), (225, 315), (260, 300)):
+            with self.subTest(elapsed=elapsed):
+                def slow_winrm(*args, **kwargs):
+                    self.now += elapsed
+                    return True
+                self.p._wait_lab_winrm_ready.side_effect = slow_winrm
+                self.p._wait_installed_ad_ready.side_effect = [False]
+                self.assertFalse(self.start(self.p))
+                self.assertEqual(self.p._wait_installed_ad_ready.call_args.kwargs['timeout'], budget)
+                self.assertNotIn(('power', CHILD), self.events)
+
+    def test_no_discovery_if_child_already_running_or_outside_full_exercise_start(self):
         for profile, mode, target, running in [
             ('GOAD', 'exercise', None, []), ('NORTH', 'provisioning', None, []),
             ('NORTH', 'exercise', CLIENT, []), ('NORTH', 'exercise', None, ROSTER),
-            ('NORTH', 'exercise', None, [ROOT])]:
+            ('NORTH', 'exercise', None, [ROOT, CHILD])]:
             self.p.lab_name = profile
             self.p.get_runtime_mode.return_value = mode
             self.p._running_instance_vms.return_value = running
@@ -151,7 +173,7 @@ class InstalledColdStart(unittest.TestCase):
             ('transport', SERVER), ('ready', SERVER), ('transport', CLIENT), ('ready', CLIENT),
             ('route', None)])
         calls = self.p._wait_installed_ad_ready.call_args_list
-        self.assertEqual(calls[0].kwargs, dict(timeout=300, root_power_on=10, require_root_convergence=True))
+        self.assertEqual(calls[0].kwargs, dict(timeout=540, root_power_on=10, require_root_convergence=True))
         self.assertEqual(calls[1].kwargs, dict(timeout=600, fixed_poll=True))
         self.assertEqual([c.args[0] for c in self.p._ensure_installed_member_time_policy.call_args_list],
                          [SERVER, CLIENT])

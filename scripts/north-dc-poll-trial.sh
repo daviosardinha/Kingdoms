@@ -87,7 +87,12 @@ lifecycle() {
     echo "[$(date -u +%FT%TZ)] $mode $task" | tee -a "$run/summary.txt"
     NORTH_POLL_TRIAL="$mode" bash ./goad.sh -l NORTH -p vmware -i "$instance" -t "$task" 2>&1 | tee "$log" || result=$?
     echo "$mode $task rc=$result elapsed_s=$((SECONDS-started))" | tee -a "$run/summary.txt"
-    if (( result != 0 )); then return "$result"; fi
+    if (( result != 0 )); then
+        # Preserve timing, wait and cleanup evidence even if the start
+        # stopped before producing both controller readiness records.
+        grep -E 'NORTH_ROOT_|NORTH_POLL_TIMING|NORTH_WINRM|NORTH_MEMBER|NORTH_EXERCISE|did not converge|failed-start isolation|start failed after' "$log" >> "$run/summary.txt" || true
+        return "$result"
+    fi
     if [[ $task == start ]]; then
         for dc in KINGSLANDING WINTERFELL; do
             grep -Fq "NORTH_POLL_VERIFIED|$dc|$mode|" "$log" || { echo "Missing proof from $dc"; return 1; }

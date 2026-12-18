@@ -136,6 +136,12 @@ class WrapperTests(unittest.TestCase):
             (root / 'goad.sh').write_text("""
 echo "$NORTH_POLL_TRIAL ${!#}" >> calls
 [[ ${!#} == stop ]] && exit 0
+if [[ $FORMAT == overlap-timeout ]]; then
+    echo 'NORTH_ROOT_WAIT|local=2026-12-17T23:50:17|dispersion_s=8.007239|limit_s=6.0'
+    echo 'NORTH_ROOT_GRACE|extra_s=207|gate_limit_s=507'
+    echo 'NORTH: failed-start isolation cleanup completed'
+    exit 1
+fi
 if [[ $NORTH_POLL_TRIAL == pair && $FORMAT == pair ||
       $NORTH_POLL_TRIAL == converge && $FORMAT != converge-no-pair ||
       $NORTH_POLL_TRIAL == overlap && $FORMAT != overlap-no-pair ]]; then
@@ -201,13 +207,13 @@ echo COMPLETE_SAMPLES=1
                 ('0', '64', 'overlap-early', 1), ('0', '64', 'overlap-missing', 1),
                 ('0', '64', 'overlap-no-isolation', 1), ('0', '64', 'overlap-no-pair', 1),
                 ('0', '64', 'overlap-no-dispersion', 1), ('0', '128', 'overlap', 1),
-                ('1', '64', 'overlap', 1),
+                ('1', '64', 'overlap', 1), ('0', '64', 'overlap-timeout', 1),
             ]:
                 env = dict(os.environ, PATH=tmp+':'+os.environ['PATH'], HOME=tmp,
                            FAIL=fail, POLL=poll, FORMAT=fmt)
                 mode = fmt.split('-')[0] if fmt.startswith(('pair', 'converge', 'overlap')) else 'cold'
                 action = 'cycle' if mode == 'cold' else mode + '-cycle'
-                if fmt.endswith('-stopped'):
+                if fmt.endswith(('-stopped', '-timeout')):
                     action = mode
                 proc = subprocess.run(['bash', script, INSTANCE, action], cwd=tmp, env=env,
                                       capture_output=True, text=True, timeout=10)
@@ -220,6 +226,13 @@ echo COMPLETE_SAMPLES=1
                                       [setup + ' start', setup + ' stop'] + expected_calls)
                 self.assertEqual(calls, expected_calls)
                 (root / 'calls').unlink()
+                if fmt == 'overlap-timeout':
+                    archive = proc.stdout.split('Evidence: ')[-1].splitlines()[0]
+                    with tarfile.open(archive) as evidence:
+                        summary = next(n for n in evidence.getnames() if n.endswith('/summary.txt'))
+                        rows = evidence.extractfile(summary).read().decode()
+                        for item in ('NORTH_ROOT_WAIT|', 'NORTH_ROOT_GRACE|', 'failed-start isolation', 'trial_rc=1'):
+                            self.assertIn(item, rows)
                 if not expected:
                     archive = proc.stdout.split('Evidence: ')[-1].strip()
                     with tarfile.open(archive) as evidence:

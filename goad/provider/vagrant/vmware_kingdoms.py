@@ -2253,8 +2253,8 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             recovery_script = script.replace(time_block, recovery_block, 1)
             script = script.replace(time_block, observe_block, 1)
 
-        # A NORTH child can use spare chain time only if W32Time has
-        # accepted new samples and root dispersion alone is still high.
+        # A NORTH DC can use spare chain time only while W32Time accepts
+        # new samples and dispersion alone is blocking readiness.
         child = north_dc and machine == 'GOAD-DC02'
         pair = root_power_on is not None
         if pair and not (north_dc and machine == 'GOAD-DC01'):
@@ -2264,25 +2264,38 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 return False
             from goad.north_dc_poll_trial import ROOT_TRIAL_MAX_DISPERSION_S
         first_sync = None
-        normal_wait = min(300, timeout) if child else timeout
+        normal_wait = min(300, timeout) if child or require_root_convergence else timeout
         started = time.monotonic()
-        deadline = started + normal_wait
+        normal_deadline = deadline = started + normal_wait
         spare = timeout - normal_wait
+        root_progress_until = 0
         last_stamp = None
         grace = 0
         extended = False
         last_error = None
         time_failures = 0
         recovery_attempted = False
-        while True:
-            now = time.monotonic()
-            if now >= deadline:
-                if extended or not grace or now >= deadline + grace:
-                    break
-                extended = True
-                deadline += grace
+
+        def within_budget(now):
+            # A probe can straddle the normal deadline. Only progress
+            # established before it can buy time for that response.
+            nonlocal deadline, extended
+            if require_root_convergence and now >= normal_deadline and now >= root_progress_until:
+                return False
+            if now < deadline:
+                return True
+            if extended or not grace or now >= deadline + grace:
+                return False
+            extended = True
+            deadline += grace
+            if require_root_convergence:
+                Log.info(f'NORTH_ROOT_GRACE|extra_s={grace}|gate_limit_s={normal_wait+grace}')
+            else:
                 Log.info(f'NORTH: {machine} fresh signed samples, high dispersion. '
                          f'Allowing up to {grace}s more for convergence')
+            return True
+
+        while within_budget(time.monotonic()):
             attempt_recovery = (north_member and time_failures >= 3
                                 and not recovery_attempted
                                 and deadline - time.monotonic() >= 45)
@@ -2313,12 +2326,22 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 )
                 if north_dc and ready_marker:
                     quality = evaluate_dc_time(machine, result.std_out.decode(errors='replace'))
+                    if pair:
+                        observed = time.monotonic()
+                        if not within_budget(observed):
+                            last_error = f'late root sync observation ({last_error or "no prior proof"})'
+                            break
                     if child and time.monotonic() >= (deadline if extended else deadline + grace):
                         last_error = 'late DC time response after readiness deadline'
                         break
                     if not quality.ready:
                         first_sync = None
                         detail = f'KINGDOMS_DC_TIME_PENDING|{quality.detail}'
+                        if require_root_convergence:
+                            grace = 0
+                            if extended:
+                                last_error = detail
+                                break
                         if child and spare:
                             stamp = quality.retry_stamp
                             if stamp is None or (last_stamp and stamp < last_stamp):
@@ -2341,10 +2364,6 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                         time.sleep(max(0, min(5, deadline - time.monotonic())))
                         continue
                     if pair:
-                        observed = time.monotonic()
-                        if observed >= deadline:
-                            last_error = 'late root sync observation'
-                            break
                         stamp = quality.sync_stamp
                         # The two observations must be fresh within this boot.
                         # Re-reading the same successful sync cannot advance the gate.
@@ -2352,7 +2371,10 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                                 or quality.sync_age > min(64, observed - root_power_on)
                                 or (first_sync is not None and stamp < first_sync)):
                             first_sync = None
+                            grace = 0
                             last_error = 'invalid, stale or regressing root sync'
+                            if extended:
+                                break
                         elif first_sync is None:
                             first_sync = stamp
                             Log.info(f'NORTH_ROOT_FIRST|local={stamp.isoformat()}')
@@ -2367,6 +2389,12 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                                 # This sync can start the next pair. A reread of
                                 # it cannot release the child or extend the deadline.
                                 first_sync = stamp
+                                if spare and dispersion is not None and dispersion > limit:
+                                    # Allow three further polls plus probe latency.
+                                    # The absolute cap never moves. Even a frozen
+                                    # guest reporting a constant age loses grace.
+                                    grace = min(spare, 3 * quality.poll_seconds + 15)
+                                    root_progress_until = observed + quality.poll_seconds - quality.sync_age + 15
                                 last_error = (f'NORTH_ROOT_WAIT|local={stamp.isoformat()}'
                                               f'|dispersion_s={dispersion}|limit_s={limit}')
                                 Log.info(last_error)
@@ -2393,7 +2421,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                     Log.warning(f'NORTH: {machine} rediscovery outcome unknown; not replaying: {exc}')
             # Missing AD marker or failed transport breaks sample continuity.
             first_sync = None
-            if child:
+            if child or require_root_convergence:
                 grace = 0
                 last_stamp = None
                 if extended:
@@ -2494,11 +2522,11 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             return False
         running = set(running)
 
-        # A normal full cold start should honour an existing explicit opt-in.
+        # A full cold start or a retry with only DC01 up should honour enrollment.
         # Do not infer it from a single 64s poll (also a valid adaptive value).
         detect_poll = (
             trial in (None, 'overlap') and self.lab_name == 'NORTH' and mode == 'exercise'
-            and vm_name is None and not (running - {'GOAD-ROUTER'})
+            and vm_name is None and not (running - {'GOAD-ROUTER', 'GOAD-DC01'})
             and start_order == ['GOAD-DC01', 'GOAD-DC02', 'GOAD-SRV02', 'GOAD-WS01']
             and all(self.management_hosts.get(k) == v[0] for k, v in DC.items())
         )
@@ -2554,6 +2582,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
 
         for machine in start_order:
             if (paired or detect_poll) and machine == 'GOAD-DC01':
+                # On a retry require both samples to postdate this attempt.
                 root_power_on = time.monotonic()
             if not power_on(machine):
                 return False
@@ -2623,6 +2652,10 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 options['root_power_on'] = root_power_on
                 if trial == 'converge' or managed_poll:
                     options['require_root_convergence'] = True
+                if managed_poll:
+                    # Keep 360s for the downstream chain when allocating
+                    # extra time. Historical controls retain the 300s limit.
+                    ad_timeout = max(ad_timeout, remaining - 360)
             if machine == 'GOAD-DC02' and (
                     managed_poll or trial in ('apply', 'cold', *PAIRED_TRIALS, 'warm')):
                 options['fixed_poll'] = True

@@ -1,5 +1,6 @@
 """Offline tests for the NORTH installed member time-only recovery."""
 import ast
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -23,7 +24,7 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         tree = ast.parse(PATH.read_text())
         method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                       and n.name == "_wait_installed_ad_ready")
-        clock = [0]
+        self.clock = clock = [0]
         fake_time = SimpleNamespace(monotonic=lambda: clock[0],
                                     sleep=lambda n: clock.__setitem__(0, clock[0] + n))
         namespace = dict(time=fake_time, Log=Mock())
@@ -79,7 +80,7 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         self.assertTrue(self.run_probe([first, same], **opts)[0])
         self.assertFalse(self.run_probe([first]*3, **opts)[0])
 
-    def test_convergence_no_deadline_extension_or_fallback(self):
+    def test_convergence_control_no_deadline_extension_or_fallback(self):
         opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=300,
                     require_root_convergence=True)
         high = self.root_sample("12:44:31", dispersion="8.1844064")
@@ -93,6 +94,71 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
             with self.subTest(bad=str(bad)):
                 opts["timeout"] = 20
                 self.assertFalse(self.run_probe([self.root_sample("12:43:27"), high, bad, low], **opts)[0])
+
+    def stalled_root(self, second, dispersion="8.0072390"):
+        # 18 Dec. Gate opened about 7s after the first sync. The first
+        # five distinct timestamps had identical dispersion.
+        index, age = divmod(second + 7, 64)
+        stamp = datetime(2026, 12, 17, 23, 46, 1) + timedelta(seconds=index * 64)
+        return self.root_sample(stamp.strftime("%I:%M:%S"), str(age), dispersion)
+
+    def run_stalled_root(self, replies, budget=540):
+        return self.run_probe(replies, machine="GOAD-DC01", root_power_on=-70,
+                              timeout=budget, require_root_convergence=True)
+
+    def test_sixth_or_eighth_qualified_root_sync_can_finish_in_spare_time(self):
+        for at in (315, 445):
+            with self.subTest(at=at):
+                samples = [self.stalled_root(t) for t in range(0, at, 5)]
+                samples.append(self.stalled_root(at, "0.857"))
+                ok, scripts = self.run_stalled_root(samples)
+                self.assertTrue(ok)
+                self.assertEqual(len(scripts), len(samples))
+                self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+                self.log.info.assert_any_call("NORTH_ROOT_GRACE|extra_s=207|gate_limit_s=507")
+
+    def test_root_grace_cannot_slide_or_exceed_available_budget(self):
+        samples = [self.stalled_root(t) for t in range(0, 550, 5)]
+        for budget, limit in ((300, 300), (315, 315), (481, 481), (540, 507)):
+            with self.subTest(budget=budget):
+                ok, _ = self.run_stalled_root(samples, budget)
+                self.assertFalse(ok)
+                self.assertEqual(self.clock[0], limit)
+                self.log.success.assert_not_called()
+
+    def test_repeated_timestamps_never_renew_root_grace(self):
+        first, second = self.stalled_root(0), self.stalled_root(60)
+        for history, expected in (([first] + [second] * 100, 300),
+                                  ([self.stalled_root(t) for t in range(0, 300, 5)]
+                                   + [self.stalled_root(295)] * 45, 330)):
+            ok, _ = self.run_stalled_root(history)
+            self.assertFalse(ok)
+            self.assertEqual(self.clock[0], expected)
+
+    def test_root_grace_requires_continuous_ad_time_and_transport_proof(self):
+        samples = [self.stalled_root(t) for t in range(0, 300, 5)]
+        late = self.stalled_root(315, "0.87")
+        for bad in (OSError("lost"), READY, self.stalled_root(60),
+                    self.root_sample("11:51:21", age="65"),
+                    reply(late.std_out.decode().replace("10.4.20.1,0x8", "Local CMOS Clock")),
+                    reply(late.std_out.decode().replace("6 (64s)", "7 (128s)")),
+                    reply(late.std_out.decode().replace("KINGDOMS_INSTALLED_AD_READY", ""))):
+            for count in (59, 60):
+                with self.subTest(count=count, bad=str(bad)):
+                    ok, scripts = self.run_stalled_root(samples[:count] + [bad, late])
+                    self.assertFalse(ok)
+                    self.assertEqual(len(scripts), count + 1)
+
+    def test_root_probe_straddling_deadline_uses_only_preexisting_grace(self):
+        def replies(_):
+            t = self.clock[0]
+            if t == 295:
+                self.clock[0] = 301
+                return self.stalled_root(301)
+            return self.stalled_root(t, "0.857" if t >= 315 else "8.0072390")
+
+        for budget, expected in ((300, False), (301, False), (345, True)):
+            self.assertEqual(self.run_stalled_root(replies, budget)[0], expected)
 
     def test_convergence_requires_the_paired_north_root(self):
         for profile, machine, start in (("NORTH", "GOAD-DC02", 0), ("GOAD", "GOAD-DC01", 0),

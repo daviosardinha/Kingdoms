@@ -6,6 +6,22 @@ A normal full VMware start in exercise mode now recognizes the existing 64-secon
 
 The default adaptive policy remains available. With both markers absent the original time checks apply, even if an individual status reports a 64-second poll. If ownership cannot be read, a token is invalid, or the two enrollments disagree, startup stops. Check the controller identity and use the explicit restore action below for a partially applied trial. Warm, single-guest, provisioning and other lab starts retain their existing behavior.
 
+### 18 December 2026 cold start and retry
+
+The first `overlap-cycle` at `f0fb1f1` passed the warm check in 64 seconds. The cold start failed after 390 seconds, including cleanup. KINGSLANDING reported five successful router syncs at 64-second intervals. All five reported 8.007239 seconds of root dispersion. The last observed phase offset was 0.0163981 seconds. The 300-second readiness window closed before a sixth sync was observed. Cleanup removed the owned route and restored exercise isolation. WINTERFELL and both members stayed off, so this run gives no member boot timing.
+
+On enrolled starts and `overlap`, a pair of qualifying syncs blocked only by dispersion can now use spare time after 300 seconds. The extra wait is capped at three 64-second polls plus 15 seconds, with 360 seconds set aside for the remaining guests when allocating spare time. The 900-second dependency budget and 6-second dispersion limit are unchanged. The historical `pair` and `converge` controls keep the 300-second limit.
+
+Only a new sync advances the progress check. Stale readings, a regressing clock, loss of AD or transport proof, or a missed progress deadline end the extra wait. The hard deadline never moves. No W32Time settings change. A normal full start with only the router and KINGSLANDING running checks enrollment again and requires two qualifying syncs since the retry began.
+
+For a **cold measurement after a partial start**, save any guest work and stop this instance first. The stop command verifies that all its VMs are off. Then run the cold measurement directly.
+
+```bash
+sudo -v && bash ./goad.sh -l NORTH -p vmware -i cd34fb-north-vmware -t stop && bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware overlap
+```
+
+In `summary.txt`, check `NORTH_ROOT_GRACE` for the extra seconds available and the overall root wait limit. Failed starts also retain the wait and cleanup lines. A passing run still needs both controller proofs, member readiness and final isolation. The first live result with the extra wait is pending.
+
 ### 17 December 2026 measurements
 
 All five full cold starts at `434b16f` reached exercise mode with verified 64-second polling. Times come from the runner and include exercise isolation. The fifth archive records zero running VMs at entry. It does not record Kali's boot time.
