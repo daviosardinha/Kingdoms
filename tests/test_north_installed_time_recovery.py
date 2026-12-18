@@ -1,5 +1,6 @@
 """Offline tests for the NORTH installed member time-only recovery."""
 import ast
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -18,11 +19,13 @@ REQUESTED = reply("KINGDOMS_INSTALLED_TIME_REDISCOVER_REQUESTED|rc=0")
 
 
 class InstalledTimeRecoveryTests(unittest.TestCase):
-    def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300, fixed_poll=False):
+    def run_probe(self, replies, profile="NORTH", machine="GOAD-SRV02", timeout=300,
+                  fixed_poll=False, root_power_on=None, require_root_convergence=False,
+                  expected_poll=None):
         tree = ast.parse(PATH.read_text())
         method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                       and n.name == "_wait_installed_ad_ready")
-        clock = [0]
+        self.clock = clock = [0]
         fake_time = SimpleNamespace(monotonic=lambda: clock[0],
                                     sleep=lambda n: clock.__setitem__(0, clock[0] + n))
         namespace = dict(time=fake_time, Log=Mock())
@@ -31,8 +34,203 @@ class InstalledTimeRecoveryTests(unittest.TestCase):
         obj.lab_name = profile
         run = obj._lab_winrm_session.return_value.run_ps
         run.side_effect = replies
-        ok = namespace[method.name](obj, machine, "10.4.10.22", timeout, fixed_poll=fixed_poll)
+        ok = namespace[method.name](obj, machine, "10.4.10.22", timeout, fixed_poll=fixed_poll,
+                                    root_power_on=root_power_on,
+                                    require_root_convergence=require_root_convergence,
+                                    expected_poll=expected_poll)
+        self.log = namespace["Log"]
         return ok, [c.args[0] for c in run.call_args_list]
+
+    @staticmethod
+    def root_sample(stamp, age="3.0", dispersion="0.1706147"):
+        from test_north_dc_time_readiness import HEALTHY
+        return reply(HEALTHY.replace("kingslanding.sevenkingdoms.local", "10.4.20.1,0x8")
+                     .replace("12:43:27", stamp).replace("71.4939711", age)
+                     .replace("8 (256s)", "6 (64s)").replace("0.1706147", dispersion))
+
+    def test_convergence_waits_for_a_new_low_dispersion_sync_only_in_trial(self):
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=30)
+        samples = [self.root_sample(t, dispersion=d) for t, d in (
+            ("01:00:43", "8.1844064"), ("01:01:47", "8.1844064"),
+            ("01:02:51", "8.1844064"), ("01:03:55", "0.8570018"))]
+        for enabled, count in [(False, 2), (True, 4)]:
+            ok, scripts = self.run_probe(samples, require_root_convergence=enabled, **opts)
+            self.assertTrue(ok)
+            self.assertEqual(len(scripts), count)
+            self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+        proof = [c.args[0] for c in self.log.success.call_args_list]
+        self.assertIn("NORTH_ROOT_CONVERGED|dispersion_s=0.8570018|limit_s=6.0", proof)
+        self.assertEqual(sum("NORTH_ROOT_WAIT|" in c.args[0] for c in self.log.info.call_args_list), 2)
+
+    def test_convergence_keeps_fast_boot_second_sync(self):
+        for initial, second in (("8.1825958", "4.0068902"), ("8.1081673", "3.9602076")):
+            with self.subTest(initial=initial):
+                samples = [self.root_sample("12:43:27", dispersion=initial),
+                           self.root_sample("12:44:31", dispersion=second)]
+                ok, scripts = self.run_probe(samples, machine="GOAD-DC01", root_power_on=-70,
+                                             timeout=15, require_root_convergence=True)
+                self.assertTrue(ok)
+                self.assertEqual(len(scripts), 2)
+
+    def test_root16_requires_two_fresh_16s_observations_and_low_dispersion(self):
+        def short(t, age="3.0", value="1.2"):
+            raw = self.root_sample(t, age, value).std_out.decode()
+            return reply(raw.replace("6 (64s)", "4 (16s)"))
+
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=15,
+                    require_root_convergence=True, expected_poll=16)
+        first = short("12:43:27", value="8.1")
+        second = short("12:43:43", value="6.0000001")
+        third = short("12:43:59")
+        ok, scripts = self.run_probe([first, second, third], **opts)
+        self.assertTrue(ok)
+        self.assertEqual(len(scripts), 3)
+        self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+        for bad in (short("12:43:43", age="16.01"), self.root_sample("12:43:43"),
+                    short("12:43:26"), READY, OSError("down")):
+            self.assertFalse(self.run_probe([first, bad, third], **opts)[0])
+        self.assertFalse(self.run_probe([first, second, short("12:43:43")], **opts)[0])
+        self.assertFalse(self.run_probe([first, second, third], **dict(opts, expected_poll=None))[0])
+
+    def test_short_poll_cannot_apply_to_child_or_unpaired_root(self):
+        for machine, start, convergence in (("GOAD-DC02", None, False), ("GOAD-DC01", None, False),
+                                            ("GOAD-DC01", -70, False)):
+            self.assertEqual(self.run_probe([READY], machine=machine, expected_poll=16,
+                                            root_power_on=start, require_root_convergence=convergence),
+                             (False, []))
+
+    def test_restore_waits_for_actual_64s_status(self):
+        raw = self.root_sample("12:43:27").std_out.decode()
+        fast = reply(raw.replace("6 (64s)", "4 (16s)"))
+        opts = dict(machine="GOAD-DC01", timeout=10, expected_poll=64)
+        self.assertFalse(self.run_probe([fast, fast], **opts)[0])
+        self.assertTrue(self.run_probe([fast, reply(raw)], **opts)[0])
+
+    def test_convergence_compares_unrounded_value_and_ignores_rereads(self):
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=15,
+                    require_root_convergence=True)
+        first = self.root_sample("12:43:27", dispersion="4.0")
+        second = self.root_sample("12:44:31", dispersion="6.0000001")
+        same = self.root_sample("12:44:31", dispersion="6.0")
+        self.assertFalse(self.run_probe([first, second, same], **opts)[0])
+        self.assertTrue(self.run_probe([first, same], **opts)[0])
+        self.assertFalse(self.run_probe([first]*3, **opts)[0])
+
+    def test_convergence_control_no_deadline_extension_or_fallback(self):
+        opts = dict(machine="GOAD-DC01", root_power_on=-70, timeout=300,
+                    require_root_convergence=True)
+        high = self.root_sample("12:44:31", dispersion="8.1844064")
+        low = self.root_sample("12:45:35", dispersion="0.857")
+        ok, calls = self.run_probe([self.root_sample("12:43:27")] + [high]*59 + [low], **opts)
+        self.assertFalse(ok)
+        self.assertEqual(len(calls), 60)
+        self.log.success.assert_not_called()
+        for bad in (OSError("lost"), self.root_sample("12:44:30"), READY,
+                    self.root_sample("12:44:32", age="65.0")):
+            with self.subTest(bad=str(bad)):
+                opts["timeout"] = 20
+                self.assertFalse(self.run_probe([self.root_sample("12:43:27"), high, bad, low], **opts)[0])
+
+    def stalled_root(self, second, dispersion="8.0072390"):
+        # 18 Dec. Gate opened about 7s after the first sync. The first
+        # five distinct timestamps had identical dispersion.
+        index, age = divmod(second + 7, 64)
+        stamp = datetime(2026, 12, 17, 23, 46, 1) + timedelta(seconds=index * 64)
+        return self.root_sample(stamp.strftime("%I:%M:%S"), str(age), dispersion)
+
+    def run_stalled_root(self, replies, budget=540):
+        return self.run_probe(replies, machine="GOAD-DC01", root_power_on=-70,
+                              timeout=budget, require_root_convergence=True)
+
+    def test_sixth_or_eighth_qualified_root_sync_can_finish_in_spare_time(self):
+        for at in (315, 445):
+            with self.subTest(at=at):
+                samples = [self.stalled_root(t) for t in range(0, at, 5)]
+                samples.append(self.stalled_root(at, "0.857"))
+                ok, scripts = self.run_stalled_root(samples)
+                self.assertTrue(ok)
+                self.assertEqual(len(scripts), len(samples))
+                self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+                self.log.info.assert_any_call("NORTH_ROOT_GRACE|extra_s=207|gate_limit_s=507")
+
+    def test_root_grace_cannot_slide_or_exceed_available_budget(self):
+        samples = [self.stalled_root(t) for t in range(0, 550, 5)]
+        for budget, limit in ((300, 300), (315, 315), (481, 481), (540, 507)):
+            with self.subTest(budget=budget):
+                ok, _ = self.run_stalled_root(samples, budget)
+                self.assertFalse(ok)
+                self.assertEqual(self.clock[0], limit)
+                self.log.success.assert_not_called()
+
+    def test_repeated_timestamps_never_renew_root_grace(self):
+        first, second = self.stalled_root(0), self.stalled_root(60)
+        for history, expected in (([first] + [second] * 100, 300),
+                                  ([self.stalled_root(t) for t in range(0, 300, 5)]
+                                   + [self.stalled_root(295)] * 45, 330)):
+            ok, _ = self.run_stalled_root(history)
+            self.assertFalse(ok)
+            self.assertEqual(self.clock[0], expected)
+
+    def test_root_grace_requires_continuous_ad_time_and_transport_proof(self):
+        samples = [self.stalled_root(t) for t in range(0, 300, 5)]
+        late = self.stalled_root(315, "0.87")
+        for bad in (OSError("lost"), READY, self.stalled_root(60),
+                    self.root_sample("11:51:21", age="65"),
+                    reply(late.std_out.decode().replace("10.4.20.1,0x8", "Local CMOS Clock")),
+                    reply(late.std_out.decode().replace("6 (64s)", "7 (128s)")),
+                    reply(late.std_out.decode().replace("KINGDOMS_INSTALLED_AD_READY", ""))):
+            for count in (59, 60):
+                with self.subTest(count=count, bad=str(bad)):
+                    ok, scripts = self.run_stalled_root(samples[:count] + [bad, late])
+                    self.assertFalse(ok)
+                    self.assertEqual(len(scripts), count + 1)
+
+    def test_root_probe_straddling_deadline_uses_only_preexisting_grace(self):
+        def replies(_):
+            t = self.clock[0]
+            if t == 295:
+                self.clock[0] = 301
+                return self.stalled_root(301)
+            return self.stalled_root(t, "0.857" if t >= 315 else "8.0072390")
+
+        for budget, expected in ((300, False), (301, False), (345, True)):
+            self.assertEqual(self.run_stalled_root(replies, budget)[0], expected)
+
+    def test_convergence_requires_the_paired_north_root(self):
+        for profile, machine, start in (("NORTH", "GOAD-DC02", 0), ("GOAD", "GOAD-DC01", 0),
+                                        ("NORTH", "GOAD-DC01", None)):
+            self.assertEqual(self.run_probe([READY], profile, machine, root_power_on=start,
+                                            require_root_convergence=True), (False, []))
+
+    def test_root_pair_requires_advance_and_leaves_normal_start_unchanged(self):
+        first = self.root_sample("12:43:27", "61.0")
+        second = self.root_sample("12:44:31")
+        opts = dict(machine="GOAD-DC01", timeout=15, root_power_on=-65)
+        ok, scripts = self.run_probe([first, first, second], **opts)
+        self.assertTrue(ok)
+        self.assertEqual(len(scripts), 3)
+        self.assertFalse(any("/resync" in s or "/config" in s for s in scripts))
+        self.assertFalse(self.run_probe([first]*3 + [second], **opts)[0])
+        self.assertTrue(self.run_probe([first], machine="GOAD-DC01")[0])
+
+    def test_root_pair_breaks_on_lost_or_regressing_proof(self):
+        first = self.root_sample("12:43:27")
+        second = self.root_sample("12:44:31")
+        for bad in (OSError("lost transport"), READY, self.root_sample("12:42:23"),
+                    self.root_sample("12:44:30", "65.0"),
+                    reply(first.std_out.decode().replace("10.4.20.1,0x8", "Local CMOS Clock")),
+                    reply(first.std_out.decode().replace("6 (64s)", "7 (128s)")),
+                    reply(first.std_out.decode().replace("KINGDOMS_INSTALLED_AD_READY", ""))):
+            with self.subTest(bad=str(bad)):
+                ok, _ = self.run_probe([first, bad, second], machine="GOAD-DC01",
+                                       root_power_on=-70, timeout=15)
+                self.assertFalse(ok)
+
+    def test_pre_power_sample_cannot_seed_pair(self):
+        ok, _ = self.run_probe([self.root_sample("12:43:27", "60.0"),
+                                self.root_sample("12:44:31")], machine="GOAD-DC01",
+                               root_power_on=-30, timeout=10)
+        self.assertFalse(ok)
 
     def test_ready_has_no_recovery(self):
         ok, scripts = self.run_probe([READY])

@@ -2079,7 +2079,9 @@ Write-Output ("KINGDOMS_NT5DS_BACKOFF_READY|changed={0}|reload={1}|minutes=1|max
         Log.error(f'GOAD Kingdoms: NT5DS backoff policy failed for {machine}: {detail}')
         return False
 
-    def _wait_installed_ad_ready(self, machine, host, timeout=300, fixed_poll=False):
+    def _wait_installed_ad_ready(self, machine, host, timeout=300, fixed_poll=False,
+                                 root_power_on=None, require_root_convergence=False,
+                                 expected_poll=None):
         """Wait for the AD dependency contract required by a cold start.
 
         WinRM alone is not sufficient for Active Directory guests. Domain
@@ -2252,28 +2254,53 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             recovery_script = script.replace(time_block, recovery_block, 1)
             script = script.replace(time_block, observe_block, 1)
 
-        # A NORTH child can use spare chain time only if W32Time has
-        # accepted new samples and root dispersion alone is still high.
+        # A NORTH DC can use spare chain time only while W32Time accepts
+        # new samples and dispersion alone is blocking readiness.
         child = north_dc and machine == 'GOAD-DC02'
-        normal_wait = min(300, timeout) if child else timeout
+        pair = root_power_on is not None
+        if expected_poll is not None and (not north_dc or expected_poll not in (16, 64)):
+            return False
+        if expected_poll == 16 and not (pair and require_root_convergence):
+            return False
+        if pair and not (north_dc and machine == 'GOAD-DC01'):
+            return False
+        if require_root_convergence:
+            if not pair:
+                return False
+            from goad.north_dc_poll_trial import ROOT_TRIAL_MAX_DISPERSION_S
+        first_sync = None
+        normal_wait = min(300, timeout) if child or require_root_convergence else timeout
         started = time.monotonic()
-        deadline = started + normal_wait
+        normal_deadline = deadline = started + normal_wait
         spare = timeout - normal_wait
+        root_progress_until = 0
         last_stamp = None
         grace = 0
         extended = False
         last_error = None
         time_failures = 0
         recovery_attempted = False
-        while True:
-            now = time.monotonic()
-            if now >= deadline:
-                if extended or not grace or now >= deadline + grace:
-                    break
-                extended = True
-                deadline += grace
+
+        def within_budget(now):
+            # A probe can straddle the normal deadline. Only progress
+            # established before it can buy time for that response.
+            nonlocal deadline, extended
+            if require_root_convergence and now >= normal_deadline and now >= root_progress_until:
+                return False
+            if now < deadline:
+                return True
+            if extended or not grace or now >= deadline + grace:
+                return False
+            extended = True
+            deadline += grace
+            if require_root_convergence:
+                Log.info(f'NORTH_ROOT_GRACE|extra_s={grace}|gate_limit_s={normal_wait+grace}')
+            else:
                 Log.info(f'NORTH: {machine} fresh signed samples, high dispersion. '
                          f'Allowing up to {grace}s more for convergence')
+            return True
+
+        while within_budget(time.monotonic()):
             attempt_recovery = (north_member and time_failures >= 3
                                 and not recovery_attempted
                                 and deadline - time.monotonic() >= 45)
@@ -2304,11 +2331,22 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 )
                 if north_dc and ready_marker:
                     quality = evaluate_dc_time(machine, result.std_out.decode(errors='replace'))
+                    if pair:
+                        observed = time.monotonic()
+                        if not within_budget(observed):
+                            last_error = f'late root sync observation ({last_error or "no prior proof"})'
+                            break
                     if child and time.monotonic() >= (deadline if extended else deadline + grace):
                         last_error = 'late DC time response after readiness deadline'
                         break
                     if not quality.ready:
+                        first_sync = None
                         detail = f'KINGDOMS_DC_TIME_PENDING|{quality.detail}'
+                        if require_root_convergence:
+                            grace = 0
+                            if extended:
+                                last_error = detail
+                                break
                         if child and spare:
                             stamp = quality.retry_stamp
                             if stamp is None or (last_stamp and stamp < last_stamp):
@@ -2330,6 +2368,58 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                         last_error = detail
                         time.sleep(max(0, min(5, deadline - time.monotonic())))
                         continue
+                    if expected_poll and quality.poll_seconds != expected_poll:
+                        first_sync = None
+                        grace = 0
+                        detail = (f'NORTH: {machine} waiting for {expected_poll}s polling, '
+                                  f'observed {quality.poll_seconds}s')
+                        if detail != last_error:
+                            Log.info(detail)
+                        last_error = detail
+                        if extended:
+                            break
+                        time.sleep(max(0, min(5, deadline - time.monotonic())))
+                        continue
+                    if pair:
+                        stamp = quality.sync_stamp
+                        # The two observations must be fresh within this boot.
+                        # Re-reading the same successful sync cannot advance the gate.
+                        if (stamp is None or quality.poll_seconds != (expected_poll or 64)
+                                or quality.sync_age > min(quality.poll_seconds, observed - root_power_on)
+                                or (first_sync is not None and stamp < first_sync)):
+                            first_sync = None
+                            grace = 0
+                            last_error = 'invalid, stale or regressing root sync'
+                            if extended:
+                                break
+                        elif first_sync is None:
+                            first_sync = stamp
+                            Log.info(f'NORTH_ROOT_FIRST|local={stamp.isoformat()}')
+                            last_error = 'waiting for a distinct second root sync'
+                        if first_sync is None or stamp == first_sync:
+                            time.sleep(max(0, min(5, deadline - time.monotonic())))
+                            continue
+                        if require_root_convergence:
+                            dispersion = quality.dispersion_seconds
+                            limit = ROOT_TRIAL_MAX_DISPERSION_S
+                            if dispersion is None or not 0 <= dispersion <= limit:
+                                # This sync can start the next pair. A reread of
+                                # it cannot release the child or extend the deadline.
+                                first_sync = stamp
+                                if spare and dispersion is not None and dispersion > limit:
+                                    # Allow three further polls plus probe latency.
+                                    # The absolute cap never moves. Even a frozen
+                                    # guest reporting a constant age loses grace.
+                                    grace = min(spare, 3 * quality.poll_seconds + 15)
+                                    root_progress_until = observed + quality.poll_seconds - quality.sync_age + 15
+                                last_error = (f'NORTH_ROOT_WAIT|local={stamp.isoformat()}'
+                                              f'|dispersion_s={dispersion}|limit_s={limit}')
+                                Log.info(last_error)
+                                time.sleep(max(0, min(5, deadline - time.monotonic())))
+                                continue
+                            Log.success(f'NORTH_ROOT_CONVERGED|dispersion_s={dispersion:.7f}|limit_s={limit}')
+                        Log.success(f'NORTH_ROOT_PAIR|first={first_sync.isoformat()}'
+                                    f'|second={stamp.isoformat()}|gate_s={observed-started:.1f}')
                     Log.success(f'NORTH: {machine} KINGDOMS_DC_TIME_READY|{quality.detail}')
                 if ready_marker:
                     Log.success(
@@ -2347,7 +2437,8 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 if attempt_recovery:
                     Log.warning(f'NORTH: {machine} rediscovery outcome unknown; not replaying: {exc}')
             # Missing AD marker or failed transport breaks sample continuity.
-            if child:
+            first_sync = None
+            if child or require_root_convergence:
                 grace = 0
                 last_stamp = None
                 if extended:
@@ -2369,17 +2460,21 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         must be proven before members are started, and every member must regain
         its authenticated domain/time relationship before start succeeds.
         """
-        from goad.north_dc_poll_trial import selected_trial, check_dc
+        from goad.north_dc_poll_trial import (
+            DC, OVERLAP_TRIALS, PAIRED_TRIALS, ROOT_ACTIONS, change_root_poll,
+            check_dc, installed_poll_owned, overlap_roster, selected_trial,
+        )
         try:
             trial = selected_trial(self, vm_name)
         except ValueError as exc:
             Log.error(f'NORTH: poll experiment blocked: {exc}')
             return False
+        trial_start = time.monotonic()
         if trial:
-            trial_start = time.monotonic()
             Log.info(f'NORTH_POLL_BEGIN|{trial}')
 
-        if self.get_runtime_mode() not in ('exercise', 'provisioning'):
+        mode = self.get_runtime_mode()
+        if mode not in ('exercise', 'provisioning'):
             Log.error('GOAD Kingdoms: no recorded installed mode; complete installation before using start')
             return False
         if vm_name is not None and vm_name not in self.goad_nomad_windows + ['GOAD-ROUTER']:
@@ -2445,35 +2540,93 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             return False
         running = set(running)
 
+        if trial in ('prepare16', 'finish16') and running != set(start_order + ['GOAD-ROUTER']):
+            Log.error('NORTH: DC01 warm trial requires all five guests still running')
+            return False
+
+        # A full cold start or a retry with only DC01 up should honour enrollment.
+        # Do not infer it from a single 64s poll (also a valid adaptive value).
+        detect_poll = (
+            trial in (None, 'root64', *OVERLAP_TRIALS) and self.lab_name == 'NORTH' and mode == 'exercise'
+            and vm_name is None and not (running - {'GOAD-ROUTER', 'GOAD-DC01'})
+            and start_order == ['GOAD-DC01', 'GOAD-DC02', 'GOAD-SRV02', 'GOAD-WS01']
+            and all(self.management_hosts.get(k) == v[0] for k, v in DC.items())
+        )
+        overlap = trial in OVERLAP_TRIALS
+        # Freeze eligibility before powering on any Windows guest. An
+        # interrupted start with DC01 already running stays sequential.
+        auto_overlap = (trial is None and detect_poll and 'GOAD-DC01' not in running
+                        and overlap_roster(self))
+        if overlap and not detect_poll:
+            Log.error('NORTH: overlap requires a full cold exercise start')
+            return False
+        managed_poll = False
+        paired = trial in PAIRED_TRIALS
+        if paired and (running - {'GOAD-ROUTER'} or
+                       start_order[:2] != ['GOAD-DC01', 'GOAD-DC02']):
+            Log.error('NORTH: paired trial requires both DCs stopped and in dependency order')
+            return False
+
         # Keep one bounded budget for the complete dependency chain. Individual
         # WinRM/AD gates are capped so one guest cannot consume the whole start.
         deadline = time.monotonic() + 900
 
-        for machine in start_order:
-            vmx = vmxs[machine]
-            if machine not in running:
-                Log.info(
-                    f'GOAD Kingdoms: powering on {machine} after its AD dependencies '
-                    'are ready (no Vagrant NAT discovery)'
-                )
-                try:
-                    result = subprocess.run(
-                        ['vmrun', '-T', 'ws', 'start', vmx, 'nogui'],
-                        check=False, timeout=60,
-                    )
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    Log.error(f'GOAD Kingdoms: local power-on failed for {machine}: {exc}')
-                    return False
-                if result.returncode != 0:
-                    Log.error(f'GOAD Kingdoms: local power-on failed for {machine}')
-                    return False
-                running.add(machine)
+        def dc_failure(machine):
+            # With only controllers up, a warm reset cannot run. While the
+            # verified management route is still open, try to undo staging
+            # without powering on a dependent or masking the failed start.
+            if trial == 'root16' and managed_poll and machine in DC:
+                if not change_root_poll(self, 'finish16', Log):
+                    Log.error('NORTH: DC01 rollback unconfirmed. Use root64 to recover.')
+            return False
 
-                # VMware may re-touch host vmnet interfaces while a guest is
-                # attached. Reassert the routed management plane before every
-                # dependency readiness check.
-                if not self._enable_provisioning_routes():
+        def power_on(machine):
+            if machine in running:
+                return True
+            power_timeout = 60
+            if overlap:
+                power_timeout = min(power_timeout, deadline - time.monotonic())
+                if power_timeout <= 0:
+                    Log.error(f'NORTH: startup budget exhausted before {machine} power-on')
                     return False
+            vmx = vmxs[machine]
+            Log.info(
+                f'GOAD Kingdoms: powering on {machine} after its AD dependencies '
+                'are ready (no Vagrant NAT discovery)'
+            )
+            try:
+                result = subprocess.run(
+                    ['vmrun', '-T', 'ws', 'start', vmx, 'nogui'],
+                    check=False, timeout=power_timeout,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                Log.error(f'GOAD Kingdoms: local power-on failed for {machine}: {exc}')
+                return False
+            if result.returncode != 0:
+                Log.error(f'GOAD Kingdoms: local power-on failed for {machine}')
+                return False
+            running.add(machine)
+
+            # VMware may re-touch host vmnet interfaces while a guest is
+            # attached. Reassert the routed management plane before every
+            # dependency readiness check.
+            if not self._enable_provisioning_routes():
+                return False
+
+            return True
+
+        for machine in start_order:
+            if (paired or detect_poll) and machine == 'GOAD-DC01':
+                # On a retry require both samples to postdate this attempt.
+                root_power_on = time.monotonic()
+            if not power_on(machine):
+                return False
+            if overlap and machine == 'GOAD-SRV02':
+                # Both DCs passed, including effective polling verification.
+                # Run vmrun and route changes serially. Only guest boots overlap.
+                if not power_on('GOAD-WS01'):
+                    return False
+                Log.info(f'NORTH_MEMBER_OVERLAP|elapsed_s={time.monotonic()-trial_start:.1f}')
 
             host = self.management_hosts[machine]
             remaining = int(deadline - time.monotonic())
@@ -2481,13 +2634,38 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 Log.error('GOAD Kingdoms: installed range dependency-readiness budget exhausted')
                 return False
 
+            if overlap:
+                probe_start = time.monotonic()
             Log.info(f'GOAD Kingdoms: verifying {machine} directly at {host}:5986')
             if not self._wait_lab_winrm_ready(
                 machine, host, timeout=min(300, remaining)
             ):
-                return False
+                return dc_failure(machine)
 
-            trial_dc = trial and machine in ('GOAD-DC01', 'GOAD-DC02')
+            if overlap:
+                Log.info(f'NORTH_WINRM|{machine}|wait_s={time.monotonic()-probe_start:.1f}')
+            if machine == 'GOAD-DC01' and trial in ('finish16', 'root64'):
+                if not change_root_poll(self, trial, Log):
+                    return False
+            if detect_poll and machine in DC:
+                try:
+                    owned = installed_poll_owned(self, machine, host,
+                                                 root16=(trial == 'root16' and machine == 'GOAD-DC01'))
+                except Exception as exc:
+                    Log.error(f'NORTH: cannot determine {machine} time policy: {exc}')
+                    return dc_failure(machine)
+                if overlap and not owned:
+                    Log.error(f'NORTH: overlap requires enrolled polling on {machine}')
+                    return dc_failure(machine)
+                if machine == 'GOAD-DC01':
+                    managed_poll = owned
+                    if owned:
+                        Log.info('NORTH: installed polling policy detected, checking root convergence')
+                elif owned != managed_poll:
+                    Log.error('NORTH: DC polling markers disagree. Use the trial restore action '
+                              'to reconcile the two controllers before retrying.')
+                    return False
+            trial_dc = trial and machine in DC
             if trial_dc and trial in ('apply', 'restore'):
                 if not check_dc(self, machine, host, trial, Log):
                     return False
@@ -2509,25 +2687,51 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 reserve = 180 if start_order[-1] != machine else 0
                 ad_timeout = max(ad_timeout, min(600, remaining - reserve))
             options = {}
-            if trial_dc and trial in ('apply', 'cold', 'warm') and machine == 'GOAD-DC02':
+            if machine in DC and trial in ('root16', *ROOT_ACTIONS):
+                options['expected_poll'] = 16 if trial == 'root16' and machine == 'GOAD-DC01' else 64
+            if (paired or managed_poll) and machine == 'GOAD-DC01':
+                options['root_power_on'] = root_power_on
+                if trial == 'converge' or managed_poll:
+                    options['require_root_convergence'] = True
+                if managed_poll:
+                    # Keep 360s for the downstream chain when allocating
+                    # extra time. Historical controls retain the 300s limit.
+                    ad_timeout = max(ad_timeout, remaining - 360)
+            if machine == 'GOAD-DC02' and (
+                    managed_poll or trial in ('apply', 'cold', *PAIRED_TRIALS, 'warm', *ROOT_ACTIONS)):
                 options['fixed_poll'] = True
-            if trial:
+            if trial or overlap:
                 gate_start = time.monotonic()
             if not self._wait_installed_ad_ready(
                 machine, host, timeout=ad_timeout, **options
             ):
-                return False
-            if trial:
+                return dc_failure(machine)
+            if trial or overlap:
                 now = time.monotonic()
                 Log.info(f'NORTH_POLL_TIMING|{machine}|gate_s={now-gate_start:.1f}|elapsed_s={now-trial_start:.1f}')
-            if trial_dc and trial in ('cold', 'warm', 'baseline'):
-                if not check_dc(self, machine, host, trial, Log):
-                    return False
+            if overlap and time.monotonic() >= deadline:
+                Log.error(f'NORTH: {machine} readiness arrived after the dependency deadline')
+                return dc_failure(machine)
+            if machine in DC and (managed_poll or trial in ('cold', *PAIRED_TRIALS, 'warm', 'baseline', *ROOT_ACTIONS)):
+                if not check_dc(self, machine, host, trial or 'converge', Log):
+                    return dc_failure(machine)
+                if machine == 'GOAD-DC02' and auto_overlap and managed_poll:
+                    # Both controllers have passed readiness, ownership and
+                    # effective polling checks. Use the measured boot path.
+                    overlap = True
+                    Log.info('NORTH: enrolled cold start, starting SRV02 and WS01 together')
 
         # Final reassertion after the complete requested chain is attached.
         if not self._enable_provisioning_routes():
             return False
 
+        if overlap:
+            if time.monotonic() >= deadline:
+                Log.error('NORTH: final route verification exceeded the dependency deadline')
+                return False
+            Log.success(f'NORTH_MEMBERS_READY|elapsed_s={time.monotonic()-trial_start:.1f}')
+        if trial == 'prepare16' and not change_root_poll(self, trial, Log):
+            return False
         Log.success(
             'GOAD Kingdoms: requested installed guests are ready in AD dependency '
             'order over local management; no NAT communicator used'

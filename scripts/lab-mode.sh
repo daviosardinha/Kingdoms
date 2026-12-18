@@ -1156,6 +1156,13 @@ prove_isolated_guest_ready() (
     echo "        [+] ${vm} authenticated post-reboot readiness proven; runtime NAT disconnected"
 )
 
+# Elapsed stage boundaries for the installed NORTH member timing experiment.
+north_exercise_timing() {
+    if [[ "$GOAD_LAB_PROFILE" == NORTH && ${NORTH_POLL_TRIAL:-} =~ ^(overlap|root16)$ ]]; then
+        printf 'NORTH_EXERCISE|stage=%s|elapsed_s=%s\n' "$1" "$((SECONDS - exercise_started))"
+    fi
+}
+
 configure_windows_nat_exercise() {
     local vm
 
@@ -1166,6 +1173,7 @@ configure_windows_nat_exercise() {
     for vm in "${DOMAIN_MEMBERS[@]}"; do
         ensure_vm_nat_state "${vm}" FALSE disconnect
         prove_isolated_guest_ready "${vm}" member
+        north_exercise_timing "${vm}"
     done
 
     # Keep parent/child dependencies available while DCs are restarted. The
@@ -1174,6 +1182,7 @@ configure_windows_nat_exercise() {
     for vm in "${EXERCISE_DOMAIN_CONTROLLERS[@]}"; do
         ensure_vm_nat_state "${vm}" FALSE disconnect
         prove_isolated_guest_ready "${vm}" dc
+        north_exercise_timing "${vm}"
     done
 }
 
@@ -1271,6 +1280,7 @@ show_status() {
 }
 
 enter_exercise_mode() {
+    local exercise_started=$SECONDS
     echo "============================================================"
     echo "ENTERING GOAD_NOMAD EXERCISE MODE"
     echo "============================================================"
@@ -1293,6 +1303,7 @@ enter_exercise_mode() {
     # Close routing first so there is never an intermediate
     # state where the host can freely reach protected zones.
     #
+    north_exercise_timing preflight
     apply_router_policy exercise
 
     echo
@@ -1303,6 +1314,7 @@ enter_exercise_mode() {
     fi
 
     echo
+    north_exercise_timing routing
     echo "[*] Persisting and disconnecting Windows NAT adapters"
     echo "    member/workstation guests first; domain controllers last"
 
@@ -1311,6 +1323,7 @@ enter_exercise_mode() {
     verify_persistent_state FALSE
 
     set_state exercise
+    north_exercise_timing complete
 
     echo
     echo "[+] GOAD_NOMAD is now in EXERCISE mode."

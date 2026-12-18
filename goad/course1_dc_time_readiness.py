@@ -25,6 +25,11 @@ class DcTimeReadiness:
     # can qualify for more observation. This never grants readiness.
     retry_stamp: Optional[datetime] = None
     retry_poll: int = 0
+    # Populated only on accepted readings. DC timestamps are guest local.
+    sync_stamp: Optional[datetime] = None
+    sync_age: float = 0.0
+    poll_seconds: int = 0
+    dispersion_seconds: Optional[float] = None
 
 
 def evaluate_dc_time(machine, status):
@@ -146,5 +151,7 @@ def evaluate_dc_time(machine, status):
             return pending("hold_phase_not_converged|" + detail)
         if age > poll:
             return pending("hold_sample_not_recent|" + detail)
-        return DcTimeReadiness(True, "acceptance=hold_converging|" + detail)
-    return DcTimeReadiness(True, "acceptance=sync|" + detail)
+    acceptance = "hold_converging" if state == 1 else "sync"
+    return DcTimeReadiness(True, f"acceptance={acceptance}|" + detail,
+                           sync_stamp=sample_time, sync_age=age, poll_seconds=poll,
+                           dispersion_seconds=dispersion)
