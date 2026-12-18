@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import re
 from datetime import datetime
 import math
+from typing import Optional
 
 
 # NORTH startup policy, not a vendor-mandated accuracy target.
@@ -20,6 +21,15 @@ HOLD_MAX_PHASE_SECONDS = 1.0
 class DcTimeReadiness:
     ready: bool
     detail: str
+    # Only a recent, signed child sample blocked solely by high dispersion
+    # can qualify for more observation. This never grants readiness.
+    retry_stamp: Optional[datetime] = None
+    retry_poll: int = 0
+    # Populated only on accepted readings. DC timestamps are guest local.
+    sync_stamp: Optional[datetime] = None
+    sync_age: float = 0.0
+    poll_seconds: int = 0
+    dispersion_seconds: Optional[float] = None
 
 
 def evaluate_dc_time(machine, status):
@@ -96,7 +106,7 @@ def evaluate_dc_time(machine, status):
         parsed = False
         for pattern in ("%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %H:%M:%S"):
             try:
-                datetime.strptime(stamp, pattern)
+                sample_time = datetime.strptime(stamp, pattern)
                 parsed = True
                 break
             except ValueError:
@@ -124,6 +134,10 @@ def evaluate_dc_time(machine, status):
     ):
         return pending("domain_time_not_signature_authenticated|" + detail)
     if not 0 <= dispersion < 16:
+        if (machine == "GOAD-DC02" and dispersion >= 16 and age <= poll
+                and abs(phase) <= HOLD_MAX_PHASE_SECONDS):
+            return DcTimeReadiness(False, "dispersion_saturated|" + detail,
+                                   sample_time, poll)
         return pending("dispersion_saturated|" + detail)
     # HOLD is active phase correction (MS-W32T section 2.2.7), not
     # oscillator holdover. On 2026-12-02 DC01 received fresh valid samples
@@ -137,5 +151,7 @@ def evaluate_dc_time(machine, status):
             return pending("hold_phase_not_converged|" + detail)
         if age > poll:
             return pending("hold_sample_not_recent|" + detail)
-        return DcTimeReadiness(True, "acceptance=hold_converging|" + detail)
-    return DcTimeReadiness(True, "acceptance=sync|" + detail)
+    acceptance = "hold_converging" if state == 1 else "sync"
+    return DcTimeReadiness(True, f"acceptance={acceptance}|" + detail,
+                           sync_stamp=sample_time, sync_age=age, poll_seconds=poll,
+                           dispersion_seconds=dispersion)

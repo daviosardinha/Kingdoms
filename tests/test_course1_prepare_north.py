@@ -19,7 +19,7 @@ def functions():
     dispatch = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef)
                     and node.name == "_dispatch_task")
-    ns = {"Log": Mock()}
+    ns = {"os": SimpleNamespace(getenv={}.get), "Log": Mock()}
     exec(compile(ast.Module(body=[prepare, dispatch], type_ignores=[]),
                  "goad_nomad.py", "exec"), ns)
     return ns
