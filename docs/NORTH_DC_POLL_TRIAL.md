@@ -6,6 +6,26 @@ A normal full VMware start in exercise mode now recognizes the existing 64-secon
 
 The default adaptive policy remains available. With both markers absent the original time checks apply, even if an individual status reports a 64-second poll. If ownership cannot be read, a token is invalid, or the two enrollments disagree, startup stops. Check the controller identity and use the explicit restore action below for a partially applied trial. Warm, single-guest, provisioning and other lab starts retain their existing behavior.
 
+For the standard four Windows guests and their installed addresses, an enrolled full cold start now powers on SRV02 and WS01 together after both DCs pass. VMware operations, route changes and guest readiness checks still run one at a time. A partial retry with DC01 already running keeps the sequential order. Use the usual start command with the Windows guests off.
+
+```bash
+sudo -v && bash ./goad.sh -l NORTH -p vmware -i cd34fb-north-vmware -t start
+```
+
+### 18 December 2026 concurrent boot results
+
+Five distinct cold starts on `8850283` passed both DC and member checks and finished in exercise mode with Windows NAT off, the temporary route removed and deny-by-default forwarding. The runner's cold time includes isolation. The member interval runs from WINTERFELL readiness through WS01 readiness.
+
+| Run | Cold start | Extra root polls | KINGSLANDING wait | Member interval | Isolation |
+|---|---:|---:|---:|---:|---:|
+| 1 | 6m13s | 1 | 118.3s | 43.8s | 49s |
+| 2 | 4m56s | 0 | 63.0s | 41.9s | 47s |
+| 3 | 6m04s | 1 | 124.0s | 44.2s | 46s |
+| 4 | 7m02s | 2 | 184.7s | 42.7s | 46s |
+| 5 | 5m59s | 1 | 124.1s | 43.0s | 47s |
+
+Compared with the five sequential controls, median member time fell from 94.9s to 43.0s. Mean cold time fell from 379.8s to 362.8s, while median cold time rose from 345s to 364s. Four concurrent runs needed extra root polls. Only one met the five-minute target. None used the extended root wait. These measurements used the explicit overlap mode. A live ordinary start still needs verification.
+
 ### 18 December 2026 cold start and retry
 
 The first `overlap-cycle` at `f0fb1f1` passed the warm check in 64 seconds. The cold start failed after 390 seconds, including cleanup. KINGSLANDING reported five successful router syncs at 64-second intervals. All five reported 8.007239 seconds of root dispersion. The last observed phase offset was 0.0163981 seconds. The 300-second readiness window closed before a sixth sync was observed. Cleanup removed the owned route and restored exercise isolation. WINTERFELL and both members stayed off, so this run gives no member boot timing.
@@ -44,7 +64,7 @@ For the next measurement, save work on the five running NORTH VMs in exercise mo
 bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware overlap-cycle
 ```
 
-If all five VMs are already stopped, substitute `overlap`. Do not launch a separate collector. Both modes use the installed enrollment check and require positive proof on both DCs. The regular start and `converge` control keep the sequential member order.
+If all five VMs are already stopped, substitute `overlap`. Do not launch a separate collector. Both modes use the installed enrollment check and require positive proof on both DCs. The `converge` control keeps the sequential member order.
 
 After WINTERFELL passes, the provider powers on SRV02 and then WS01 without waiting for SRV02's Windows startup to finish. VMware commands and route checks still run one at a time. Both guests must pass their individual management, domain and time checks. The original exercise-mode isolation procedure still runs in full. A failure can leave both members powered on, so inspect the last state in the log before retrying.
 
@@ -57,8 +77,6 @@ Read `summary.txt` from the archive printed by the runner. Compare the time from
 | `NORTH_WINRM` | Time spent waiting for that guest's management endpoint when checked |
 | `NORTH_MEMBERS_READY` | Both members and the final route check passed |
 | `NORTH_EXERCISE` | Cumulative seconds since exercise transition began, recorded after preflight, routing, each guest and final state verification |
-
-Only the new measurement modes overlap member boots. The five earlier measurements do not establish the speed of this change.
 
 ## Test KINGSLANDING dispersion on Kali
 

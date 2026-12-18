@@ -49,6 +49,12 @@ if ((Test-Path -LiteralPath $key) -and
     raise ValueError(f'{name} polling ownership could not be confirmed')
 
 
+def overlap_roster(provider):
+    """Only these two independent members have been tested together."""
+    return (sorted(provider.goad_nomad_windows) == sorted([*DC, *MEMBERS])
+            and all(provider.management_hosts.get(k) == v for k, v in MEMBERS.items()))
+
+
 def selected_trial(provider, vm_name):
     action = os.getenv('NORTH_POLL_TRIAL')
     if not action:
@@ -61,9 +67,7 @@ def selected_trial(provider, vm_name):
             or provider.get_runtime_mode() != 'exercise'
             or any(provider.management_hosts.get(k) != v[0] for k, v in DC.items())):
         raise ValueError('expected full start of the selected NORTH exercise instance')
-    if action == 'overlap' and (
-            sorted(provider.goad_nomad_windows) != sorted([*DC, *MEMBERS])
-            or any(provider.management_hosts.get(k) != v for k, v in MEMBERS.items())):
+    if action == 'overlap' and not overlap_roster(provider):
         raise ValueError('overlap requires the installed NORTH roster and both member endpoints')
     running = provider._running_instance_vms()
     if running is None:

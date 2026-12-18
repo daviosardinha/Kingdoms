@@ -83,12 +83,14 @@ class InstalledColdStart(unittest.TestCase):
         self.assertEqual(calls[1].kwargs, dict(timeout=600, fixed_poll=True))
         self.assertLess(self.events.index(('verified', ROOT)), self.events.index(('power', CHILD)))
         self.assertLess(self.events.index(('verified', CHILD)), self.events.index(('power', SERVER)))
-        self.assertLess(self.events.index(('ready', SERVER)), self.events.index(('power', CLIENT)))
+        self.assertLess(self.events.index(('power', CLIENT)), self.events.index(('transport', SERVER)))
+        self.assertTrue(any('NORTH_MEMBERS_READY' in c.args[0] for c in self.log.success.call_args_list))
 
     def test_no_enrollment_preserves_native_time_gates(self):
         self.owners = {ROOT: 'absent', CHILD: 'absent'}
         self.assertTrue(self.start(self.p))
         self.assertFalse(any(action == 'verified' for action, _ in self.events))
+        self.assertLess(self.events.index(('ready', SERVER)), self.events.index(('power', CLIENT)))
         self.assertEqual([c.kwargs for c in self.p._wait_installed_ad_ready.call_args_list],
                          [dict(timeout=t) for t in (300, 600, 300, 300)])
 
@@ -159,6 +161,37 @@ class InstalledColdStart(unittest.TestCase):
 
     def enable_overlap(self):
         os.environ.update(NORTH_POLL_INSTANCE=INSTANCE, NORTH_POLL_TRIAL='overlap')
+
+    def test_normal_cold_start_matches_explicit_overlap_order(self):
+        self.assertTrue(self.start(self.p))
+        default = self.events.copy()
+        self.events.clear()
+        self.enable_overlap()
+        self.assertTrue(self.start(self.p))
+        self.assertEqual(self.events, default)
+
+    def test_partial_start_other_roster_or_nonstandard_endpoints_remain_sequential(self):
+        for running, hosts, roster in (
+                ([ROOT], HOSTS, ROSTER), ([], {**HOSTS, CLIENT: 'other'}, ROSTER),
+                ([], HOSTS, ROSTER + ['GOAD-EXTRA'])):
+            with self.subTest(running=running, hosts=hosts, roster=roster):
+                self.p._running_instance_vms.return_value = running
+                self.p.management_hosts = hosts
+                self.p.goad_nomad_windows = roster
+                self.events.clear()
+                self.assertTrue(self.start(self.p))
+                self.assertLess(self.events.index(('ready', SERVER)), self.events.index(('power', CLIENT)))
+
+    def test_default_does_not_start_members_after_late_controller_proof(self):
+        def late(host):
+            session = self.session(host)
+            if host == HOSTS[CHILD]:
+                self.now += 450
+            return session
+        self.p._lab_winrm_session.side_effect = late
+        self.assertFalse(self.start(self.p))
+        self.assertNotIn(('power', SERVER), self.events)
+        self.assertNotIn(('power', CLIENT), self.events)
 
     def test_overlap_preserves_each_dc_and_member_proof(self):
         self.enable_overlap()

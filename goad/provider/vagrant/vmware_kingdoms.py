@@ -2444,15 +2444,15 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         its authenticated domain/time relationship before start succeeds.
         """
         from goad.north_dc_poll_trial import (
-            DC, PAIRED_TRIALS, check_dc, installed_poll_owned, selected_trial,
+            DC, PAIRED_TRIALS, check_dc, installed_poll_owned, overlap_roster, selected_trial,
         )
         try:
             trial = selected_trial(self, vm_name)
         except ValueError as exc:
             Log.error(f'NORTH: poll experiment blocked: {exc}')
             return False
+        trial_start = time.monotonic()
         if trial:
-            trial_start = time.monotonic()
             Log.info(f'NORTH_POLL_BEGIN|{trial}')
 
         mode = self.get_runtime_mode()
@@ -2531,6 +2531,10 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             and all(self.management_hosts.get(k) == v[0] for k, v in DC.items())
         )
         overlap = trial == 'overlap'
+        # Freeze eligibility before powering on any Windows guest. An
+        # interrupted start with DC01 already running stays sequential.
+        auto_overlap = (trial is None and detect_poll and 'GOAD-DC01' not in running
+                        and overlap_roster(self))
         if overlap and not detect_poll:
             Log.error('NORTH: overlap requires a full cold exercise start')
             return False
@@ -2659,13 +2663,13 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             if machine == 'GOAD-DC02' and (
                     managed_poll or trial in ('apply', 'cold', *PAIRED_TRIALS, 'warm')):
                 options['fixed_poll'] = True
-            if trial:
+            if trial or overlap:
                 gate_start = time.monotonic()
             if not self._wait_installed_ad_ready(
                 machine, host, timeout=ad_timeout, **options
             ):
                 return False
-            if trial:
+            if trial or overlap:
                 now = time.monotonic()
                 Log.info(f'NORTH_POLL_TIMING|{machine}|gate_s={now-gate_start:.1f}|elapsed_s={now-trial_start:.1f}')
             if overlap and time.monotonic() >= deadline:
@@ -2674,6 +2678,11 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             if machine in DC and (managed_poll or trial in ('cold', *PAIRED_TRIALS, 'warm', 'baseline')):
                 if not check_dc(self, machine, host, trial or 'converge', Log):
                     return False
+                if machine == 'GOAD-DC02' and auto_overlap and managed_poll:
+                    # Both controllers have passed readiness, ownership and
+                    # effective polling checks. Use the measured boot path.
+                    overlap = True
+                    Log.info('NORTH: enrolled cold start, starting SRV02 and WS01 together')
 
         # Final reassertion after the complete requested chain is attached.
         if not self._enable_provisioning_routes():
