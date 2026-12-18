@@ -2415,7 +2415,9 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         must be proven before members are started, and every member must regain
         its authenticated domain/time relationship before start succeeds.
         """
-        from goad.north_dc_poll_trial import PAIRED_TRIALS, selected_trial, check_dc
+        from goad.north_dc_poll_trial import (
+            DC, PAIRED_TRIALS, check_dc, installed_poll_owned, selected_trial,
+        )
         try:
             trial = selected_trial(self, vm_name)
         except ValueError as exc:
@@ -2425,7 +2427,8 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             trial_start = time.monotonic()
             Log.info(f'NORTH_POLL_BEGIN|{trial}')
 
-        if self.get_runtime_mode() not in ('exercise', 'provisioning'):
+        mode = self.get_runtime_mode()
+        if mode not in ('exercise', 'provisioning'):
             Log.error('GOAD Kingdoms: no recorded installed mode; complete installation before using start')
             return False
         if vm_name is not None and vm_name not in self.goad_nomad_windows + ['GOAD-ROUTER']:
@@ -2491,6 +2494,15 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             return False
         running = set(running)
 
+        # A normal full cold start should honour an existing explicit opt-in.
+        # Do not infer it from a single 64s poll (also a valid adaptive value).
+        detect_poll = (
+            trial is None and self.lab_name == 'NORTH' and mode == 'exercise'
+            and vm_name is None and not (running - {'GOAD-ROUTER'})
+            and start_order == ['GOAD-DC01', 'GOAD-DC02', 'GOAD-SRV02', 'GOAD-WS01']
+            and all(self.management_hosts.get(k) == v[0] for k, v in DC.items())
+        )
+        managed_poll = False
         paired = trial in PAIRED_TRIALS
         if paired and (running - {'GOAD-ROUTER'} or
                        start_order[:2] != ['GOAD-DC01', 'GOAD-DC02']):
@@ -2504,7 +2516,7 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
         for machine in start_order:
             vmx = vmxs[machine]
             if machine not in running:
-                if paired and machine == 'GOAD-DC01':
+                if (paired or detect_poll) and machine == 'GOAD-DC01':
                     root_power_on = time.monotonic()
                 Log.info(
                     f'GOAD Kingdoms: powering on {machine} after its AD dependencies '
@@ -2541,7 +2553,21 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             ):
                 return False
 
-            trial_dc = trial and machine in ('GOAD-DC01', 'GOAD-DC02')
+            if detect_poll and machine in DC:
+                try:
+                    owned = installed_poll_owned(self, machine, host)
+                except Exception as exc:
+                    Log.error(f'NORTH: cannot determine {machine} time policy: {exc}')
+                    return False
+                if machine == 'GOAD-DC01':
+                    managed_poll = owned
+                    if owned:
+                        Log.info('NORTH: installed polling policy detected, checking root convergence')
+                elif owned != managed_poll:
+                    Log.error('NORTH: DC polling markers disagree. Use the trial restore action '
+                              'to reconcile the two controllers before retrying.')
+                    return False
+            trial_dc = trial and machine in DC
             if trial_dc and trial in ('apply', 'restore'):
                 if not check_dc(self, machine, host, trial, Log):
                     return False
@@ -2563,11 +2589,12 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
                 reserve = 180 if start_order[-1] != machine else 0
                 ad_timeout = max(ad_timeout, min(600, remaining - reserve))
             options = {}
-            if paired and machine == 'GOAD-DC01':
+            if (paired or managed_poll) and machine == 'GOAD-DC01':
                 options['root_power_on'] = root_power_on
-                if trial == 'converge':
+                if trial == 'converge' or managed_poll:
                     options['require_root_convergence'] = True
-            if trial_dc and trial in ('apply', 'cold', *PAIRED_TRIALS, 'warm') and machine == 'GOAD-DC02':
+            if machine == 'GOAD-DC02' and (
+                    managed_poll or trial in ('apply', 'cold', *PAIRED_TRIALS, 'warm')):
                 options['fixed_poll'] = True
             if trial:
                 gate_start = time.monotonic()
@@ -2578,8 +2605,8 @@ if ($sourceRc -ne 0 -or $source -ine '{contract['dc']}' -or
             if trial:
                 now = time.monotonic()
                 Log.info(f'NORTH_POLL_TIMING|{machine}|gate_s={now-gate_start:.1f}|elapsed_s={now-trial_start:.1f}')
-            if trial_dc and trial in ('cold', *PAIRED_TRIALS, 'warm', 'baseline'):
-                if not check_dc(self, machine, host, trial, Log):
+            if machine in DC and (managed_poll or trial in ('cold', *PAIRED_TRIALS, 'warm', 'baseline')):
+                if not check_dc(self, machine, host, trial or 'converge', Log):
                     return False
 
         # Final reassertion after the complete requested chain is attached.

@@ -1,0 +1,136 @@
+"""Simulate the installed NORTH start on a fake clock. No live VM calls."""
+import ast
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from goad.north_dc_poll_trial import DC, installed_poll_owned
+
+SOURCE = Path(__file__).resolve().parents[1] / 'goad/provider/vagrant/vmware_kingdoms.py'
+INSTANCE = 'cd34fb-north-vmware'
+ROOT, CHILD = DC
+SERVER, CLIENT = 'GOAD-SRV02', 'GOAD-WS01'
+ROSTER = [ROOT, CHILD, SERVER, CLIENT]
+HOSTS = {ROOT: DC[ROOT][0], CHILD: DC[CHILD][0], SERVER: '10.4.10.22', CLIENT: '10.4.10.31'}
+
+
+class InstalledColdStart(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        method = next(n for n in ast.walk(ast.parse(SOURCE.read_text()))
+                      if isinstance(n, ast.FunctionDef) and n.name == '_start_existing_instance')
+        cls.code = compile(ast.Module(body=[method], type_ignores=[]), str(SOURCE), 'exec')
+
+    def setUp(self):
+        env = patch.dict(os.environ, {}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.now = 10
+        self.events = []
+        self.owners = {ROOT: 'managed', CHILD: 'managed'}
+        self.verified = {ROOT: True, CHILD: True}
+        self.p = p = Mock(lab_name='NORTH', path=f'/workspace/{INSTANCE}/provider',
+                           goad_nomad_windows=ROSTER.copy(), management_hosts=HOSTS.copy())
+        p.get_runtime_mode.return_value = 'exercise'
+        p._running_instance_vms.return_value = []
+        p._vmx_path.side_effect = lambda name: name + '.vmx'
+        p._lab_winrm_session.side_effect = self.session
+        p._wait_installed_ad_ready.side_effect = self.ready
+        p._wait_lab_winrm_ready.side_effect = lambda name, *a, **k: self.record('transport', name)
+        p._enable_provisioning_routes.side_effect = lambda: self.record('route', None)
+        self.proc = Mock()
+        self.proc.run.side_effect = self.power
+        self.log = Mock()
+        ns = dict(time=SimpleNamespace(monotonic=lambda: self.now), Log=self.log, subprocess=self.proc)
+        exec(self.code, ns)
+        self.start = ns['_start_existing_instance']
+
+    def record(self, action, machine):
+        self.events.append((action, machine))
+        return True
+
+    def power(self, command, **kwargs):
+        self.record('power', command[-2].removesuffix('.vmx'))
+        return SimpleNamespace(returncode=0)
+
+    def ready(self, machine, host, **kwargs):
+        return self.record('ready', machine)
+
+    def session(self, host):
+        machine = next(k for k, v in HOSTS.items() if host == v)
+        name = DC[machine][1]
+
+        def run(script):
+            if 'NORTH_POLL_OWNER|' in script:
+                self.record('owner', machine)
+                result = self.owners[machine]
+                if isinstance(result, Exception):
+                    raise result
+                data = f'NORTH_POLL_OWNER|{name}|{result}'
+            else:
+                self.record('verified', machine)
+                action = script.split("'")[1]
+                data = f'NORTH_POLL_VERIFIED|{name}|{action}|min=6|max=6' if self.verified[machine] else ''
+            return SimpleNamespace(status_code=0, std_out=data.encode(), std_err=b'')
+        return SimpleNamespace(run_ps=run)
+
+    def test_normal_cold_start_honours_owned_settings(self):
+        self.assertTrue(self.start(self.p))
+        calls = self.p._wait_installed_ad_ready.call_args_list
+        self.assertEqual(calls[0].kwargs, dict(timeout=300, root_power_on=10, require_root_convergence=True))
+        self.assertEqual(calls[1].kwargs, dict(timeout=600, fixed_poll=True))
+        self.assertLess(self.events.index(('verified', ROOT)), self.events.index(('power', CHILD)))
+        self.assertLess(self.events.index(('verified', CHILD)), self.events.index(('power', SERVER)))
+        self.assertLess(self.events.index(('ready', SERVER)), self.events.index(('power', CLIENT)))
+
+    def test_no_enrollment_preserves_native_time_gates(self):
+        self.owners = {ROOT: 'absent', CHILD: 'absent'}
+        self.assertTrue(self.start(self.p))
+        self.assertFalse(any(action == 'verified' for action, _ in self.events))
+        self.assertEqual([c.kwargs for c in self.p._wait_installed_ad_ready.call_args_list],
+                         [dict(timeout=t) for t in (300, 600, 300, 300)])
+
+    def test_malformed_or_unavailable_owner_never_releases_child(self):
+        for marker in ('', 'bad', 'managed\nNORTH_POLL_OWNER|KINGSLANDING|absent', OSError('down')):
+            with self.subTest(marker=marker):
+                self.events.clear()
+                self.owners[ROOT] = marker
+                self.assertFalse(self.start(self.p))
+                self.assertNotIn(('power', CHILD), self.events)
+
+    def test_partial_enrollment_or_wrong_effective_settings_block_dependents(self):
+        for root, child in (('absent', 'managed'), ('managed', 'absent')):
+            self.owners = {ROOT: root, CHILD: child}
+            self.assertFalse(self.start(self.p))
+            self.assertNotIn(('power', SERVER), self.events)
+        self.owners = {ROOT: 'managed', CHILD: 'managed'}
+        for bad, blocked in [(ROOT, CHILD), (CHILD, SERVER)]:
+            self.verified = {key: key != bad for key in DC}
+            self.events.clear()
+            self.assertFalse(self.start(self.p))
+            self.assertNotIn(('power', blocked), self.events)
+
+    def test_probe_is_read_only_and_refuses_bad_endpoint_or_return_code(self):
+        self.p._lab_winrm_session.side_effect = None
+        run = self.p._lab_winrm_session.return_value.run_ps
+        run.return_value = Mock(status_code=1, std_out=b'NORTH_POLL_OWNER|KINGSLANDING|managed')
+        with self.assertRaises(ValueError):
+            installed_poll_owned(self.p, ROOT, HOSTS[ROOT])
+        for token in ('Set-', 'New-', 'Remove-', 'w32tm', 'Restart-'):
+            self.assertNotIn(token, run.call_args.args[0])
+        with self.assertRaises(ValueError):
+            installed_poll_owned(self.p, ROOT, HOSTS[CHILD])
+        self.assertEqual(run.call_count, 1)
+
+    def test_no_discovery_outside_full_cold_exercise_start(self):
+        for profile, mode, target, running in [
+            ('GOAD', 'exercise', None, []), ('NORTH', 'provisioning', None, []),
+            ('NORTH', 'exercise', CLIENT, []), ('NORTH', 'exercise', None, ROSTER),
+            ('NORTH', 'exercise', None, [ROOT])]:
+            self.p.lab_name = profile
+            self.p.get_runtime_mode.return_value = mode
+            self.p._running_instance_vms.return_value = running
+            self.assertTrue(self.start(self.p, target))
+            self.p._lab_winrm_session.assert_not_called()

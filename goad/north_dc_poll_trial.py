@@ -1,4 +1,4 @@
-"""Opt-in NORTH VMware W32Time experiment. Run only on an installed instance."""
+"""NORTH VMware time checks and explicit, reversible polling experiments."""
 import os
 from pathlib import Path
 import re
@@ -12,6 +12,40 @@ TRIALS = ('apply', 'restore', 'cold', *PAIRED_TRIALS, 'warm', 'baseline')
 # Experimental headroom for the roughly 8s added on the first child sample
 # in the three paired boots. This is separate from the common DC time policy.
 ROOT_TRIAL_MAX_DISPERSION_S = 6.0
+
+
+def installed_poll_owned(provider, machine, host):
+    """Distinguish an explicit opt-in from an unrelated 64s W32Time sample.
+
+    Called after WinRM comes up, before W32Time is necessarily running.
+    Effective settings are checked separately after AD readiness. Unknown
+    status must never silently select the unprotected startup path.
+    """
+    address, name, _, _ = DC[machine]
+    if provider.lab_name != 'NORTH' or host != address:
+        raise ValueError('unexpected NORTH controller')
+    script = rf"""
+$ErrorActionPreference = 'Stop'
+if ($env:COMPUTERNAME -ine '{name}') {{ throw 'DC identity mismatch' }}
+$key = 'HKLM:\SOFTWARE\Kingdoms'
+if ((Test-Path -LiteralPath $key) -and
+    ((Get-Item -LiteralPath $key).GetValueNames() -contains 'NorthPollTrial')) {{
+    if ((Get-ItemPropertyValue -LiteralPath $key -Name NorthPollTrial) -cne 'v1-{name}-6-10') {{
+        throw 'Unexpected polling marker'
+    }}
+    Write-Output 'NORTH_POLL_OWNER|{name}|managed'
+}} else {{
+    Write-Output 'NORTH_POLL_OWNER|{name}|absent'
+}}
+"""
+    response = provider._lab_winrm_session(host).run_ps(script)
+    if response.status_code == 0:
+        marker = response.std_out.decode(errors='replace').strip()
+        if marker == f'NORTH_POLL_OWNER|{name}|managed':
+            return True
+        if marker == f'NORTH_POLL_OWNER|{name}|absent':
+            return False
+    raise ValueError(f'{name} polling ownership could not be confirmed')
 
 
 def selected_trial(provider, vm_name):

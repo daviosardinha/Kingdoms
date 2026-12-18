@@ -1,6 +1,24 @@
 # NORTH VMware DC polling trial
 
-This opt-in experiment compares the 17 December cold start on PR #131 (10m39s, 357s from WINTERFELL's first reading to its first passing reading) with fixed 64-second polling. A 16.097s root dispersion reading does not measure a 16-second clock offset. The hypothesis is that more frequent samples shorten the wait for dispersion to fall. One successful start cannot establish this.
+## Installed NORTH cold starts
+
+A normal full VMware start in exercise mode now recognizes the existing 64-second polling enrollment. With both controllers enrolled and all Windows guests off, it requires two advancing KINGSLANDING syncs, a latest root dispersion of at most 6 seconds, and the same verified WINTERFELL time source as the convergence trial. It verifies both effective polling configurations before starting members. The normal start never enrolls a controller or edits its W32Time configuration.
+
+The default adaptive policy remains available. With both markers absent the original time checks apply, even if an individual status reports a 64-second poll. If ownership cannot be read, a token is invalid, or the two enrollments disagree, startup stops. Check the controller identity and use the explicit restore action below for a partially applied trial. Warm, single-guest, provisioning and other lab starts retain their existing behavior.
+
+### 17 December 2026 measurements
+
+All five full cold starts at `434b16f` reached exercise mode with verified 64-second polling. Times come from the runner and include exercise isolation. The fifth archive records zero running VMs at entry. It does not record Kali's boot time.
+
+| Run | Cold start | Extra root polls | KINGSLANDING wait | WINTERFELL wait | SRV02 wait | WS01 wait |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 5m38s | 0 | 64.2s | 1.9s | 20.1s | 20.5s |
+| 2 | 5m24s | 0 | 57.7s | 1.6s | 19.6s | 20.4s |
+| 3 | 6m58s | 1 | 124.6s | 2.0s | 37.4s | 20.1s |
+| 4 | 5m45s | 0 | 58.4s | 1.4s | 37.1s | 22.6s |
+| 5 | 7m54s | 2 | 184.3s | 1.7s | 37.9s | 20.5s |
+
+The median was 5m45s. None met the five-minute target. These runs validate the explicit convergence mode. The automatic enrollment detection still needs a normal cold start on VMware. Root dispersion measures uncertainty. The reported phase offset is a separate measurement.
 
 ## Test KINGSLANDING dispersion on Kali
 
@@ -24,7 +42,7 @@ WINTERFELL's first reading exceeded the parent reading by about eight seconds in
 
 `converge` requires the same two fresh, advancing router syncs as `pair`. When the second reading exceeds 6 seconds, it becomes the first reading of the next pair. Repeated timestamps cannot release WINTERFELL. Invalid samples, time regression and failed checks break the sequence. The 300-second root deadline stays fixed. If it expires, the start fails before WINTERFELL powers on. The child checks, time sources, 900-second overall dependency budget and normal startup behavior remain unchanged.
 
-Offline replay of the captured KINGSLANDING statuses with simulated AD readiness and clock selected sync 2 in runs 1 and 2. In run 3, syncs 2 and 3 still reported 8.184s. Sync 4 reported 0.857s, 128 seconds after sync 2. Only a live boot can establish how WINTERFELL responds to the later start.
+Offline replay of the captured KINGSLANDING statuses with simulated AD readiness and clock selected sync 2 in runs 1 and 2. In run 3, syncs 2 and 3 still reported 8.184s. Sync 4 reported 0.857s, 128 seconds after sync 2. The five subsequent live boots are listed above.
 
 Check `converge-start.log` for any `NORTH_ROOT_WAIT` lines and for both `NORTH_ROOT_CONVERGED` and `NORTH_ROOT_PAIR` before WINTERFELL powers on. Compare total cold start, time spent waiting on each DC, the first WINTERFELL dispersion and any child extension. A shorter wait on WINTERFELL only helps if it outweighs the extra wait on KINGSLANDING.
 
@@ -40,7 +58,7 @@ bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware pair-cycle
 
 The runner checks the current trial configuration on the running guests, stops NORTH once and measures a cold start. It leaves the existing DC polling policy in place. If the VMs are already stopped with the trial applied, use `pair` directly. Neither mode requests a DC resync.
 
-Before powering on WINTERFELL, the paired cold start requires two different and increasing KINGSLANDING last-success timestamps from the expected router. Each must pass the existing AD and time checks, report a 64-second poll and be no older than either one poll or the elapsed time since power-on. Repeated reads do not count. A failed check, lost connection or regressing timestamp clears the first observation. The original 300-second root deadline and 900-second overall dependency budget still apply. The normal start and the original control runs use the original single observation.
+Before powering on WINTERFELL, the paired cold start requires two different and increasing KINGSLANDING last-success timestamps from the expected router. Each must pass the existing AD and time checks, report a 64-second poll and be no older than either one poll or the elapsed time since power-on. Repeated reads do not count. A failed check, lost connection or regressing timestamp clears the first observation. The original 300-second root deadline and 900-second overall dependency budget still apply. Unenrolled starts and the original single-sample controls use one observation.
 
 In the archive, check `pair-start.log` for `NORTH_ROOT_PAIR` before WINTERFELL power-on. Both timestamps use the guest's local time. Compare total time to exercise mode, both DC gate durations, WINTERFELL's first root dispersion and any child extension. The extra root wait can make a fast boot longer. Measure total startup even when the child becomes ready immediately.
 
@@ -69,7 +87,7 @@ The runner uses the repository's normal instance selection, WinRM and exercise i
 
 ## Rollback
 
-**The registry change persists across boots and Git checkouts.** Restore before leaving the trial branch, including after partial application. The restore action starts NORTH if stopped. Check for both restore proofs with min=6 and max=10. If either is missing, keep the logs and resolve the reported error before retrying.
+**The registry change persists across boots and Git checkouts.** Restore before switching to a revision without support for this enrollment, including after a partial application. The restore action starts NORTH if stopped. Check for both restore proofs with min=6 and max=10. If either is missing, keep the logs and resolve the reported error before retrying.
 
 ```bash
 bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware restore
@@ -79,8 +97,8 @@ bash scripts/north-dc-poll-trial.sh cd34fb-north-vmware restore
 
 The polling change requires the expected hostname, domain, DC role, provider type and local MinPollInterval=6, MaxPollInterval=10. It changes only the maximum exponent to 6 and records ownership in HKLM\\SOFTWARE\\Kingdoms, value NorthPollTrial. The trial refuses custom or policy-controlled polling settings. The additional ceiling in `converge` applies only to the host's startup decision. Windows time sources, signature checks and time quality settings remain unchanged. No service restart or forced DC resync. W32Time reload is verified. Per-DC changes are sequential and do not form a transaction across guests.
 
-The trial keeps PR #131's 271-second maximum extension observed at a 128-second poll, subject to the same remaining budget, AD proof, signed time progress and actual sample freshness. Standard launches outside the wrapper retain #131's original calculation. Use the wrapper for measurements. The collector cadence is independent of W32Time polling.
+The trial keeps PR #131's 271-second maximum extension observed at a 128-second poll, subject to the same remaining budget, AD proof, signed time progress and actual sample freshness. Unenrolled launches retain #131's original calculation. Use the wrapper for measurements. The collector cadence is independent of W32Time polling.
 
-Compare the cold start line with baseline, including exercise transition. Check gate_s for each guest, the extension log, actual poll_s at readiness and dispersion in the samples. Exclude apply and stop time. The suggested targets are five successful cold starts including one after host reboot, cold starts below five minutes and warm starts below two. Treat these as goals. A passing script means readiness and measurement checks succeeded. Review timings separately. Keep the experiment opt-in pending live evidence.
+Compare the cold start line with baseline, including exercise transition. Check gate_s for each guest, the extension log, actual poll_s at readiness and dispersion in the samples. Exclude apply and stop time. The suggested targets are five successful cold starts including one after host reboot, cold starts below five minutes and warm starts below two. Treat these as goals. A passing script means readiness and measurement checks succeeded. Review timings separately. Enrollment remains opt-in.
 
 [Microsoft W32Time polling settings](https://learn.microsoft.com/en-us/windows-server/networking/windows-time-service/configuring-systems-for-high-accuracy)
