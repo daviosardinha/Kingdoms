@@ -70,6 +70,9 @@ class NorthPhase0506GppSourceTests(unittest.TestCase):
         self.assertIn("gPLink", text)
         self.assertIn("-SearchScope Subtree", text)
         self.assertIn("does not carry the Kingdoms NORTH fixture ownership comment", text)
+        # Get-GPO exposes the GPO comment through Microsoft.GroupPolicy.Gpo.Description.
+        self.assertIn("[string]$gpo.Description -cne $gpoComment", text)
+        self.assertNotIn("$gpo.Comment", text)
         self.assertIn("refusing to modify or remove it", text)
         self.assertIn("WOULD_REMOVE", text)
         self.assertIn("$Ansible.CheckMode", text)

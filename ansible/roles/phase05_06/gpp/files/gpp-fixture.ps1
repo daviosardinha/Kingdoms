@@ -121,7 +121,7 @@ if ($Action -eq 'apply') {
     $xmlPath = Join-Path $groupsDir 'Groups.xml'
 
     if ($existingGpo) {
-        if ([string]$gpo.Comment -cne $gpoComment) {
+        if ([string]$gpo.Description -cne $gpoComment) {
             throw "Existing GPO '$gpoName' ($guidText) does not carry the Kingdoms NORTH fixture ownership comment; refusing to modify or remove it."
         }
         if (Test-Path -LiteralPath $xmlPath -PathType Leaf) {
@@ -174,7 +174,7 @@ if ($Action -eq 'remove') {
     $gpoRoot = Join-Path $env:SystemRoot "SYSVOL\sysvol\$domain\Policies\$guidText"
     $xmlPath = Join-Path $gpoRoot 'Machine\Preferences\Groups\Groups.xml'
 
-    if ([string]$gpo.Comment -cne $gpoComment) {
+    if ([string]$gpo.Description -cne $gpoComment) {
         throw "Existing GPO '$gpoName' ($guidText) does not carry the Kingdoms NORTH fixture ownership comment; refusing to remove it."
     }
     if (Test-Path -LiteralPath $xmlPath -PathType Leaf) {
@@ -211,7 +211,7 @@ if ($Action -eq 'remove') {
 if ($null -eq $gpo) {
     throw "NORTH Phase 05/06 GPP fixture GPO '$gpoName' is absent."
 }
-if ([string]$gpo.Comment -cne $gpoComment) {
+if ([string]$gpo.Description -cne $gpoComment) {
     throw "Existing GPO '$gpoName' does not carry the Kingdoms NORTH fixture ownership comment."
 }
 
