@@ -1,0 +1,24 @@
+---
+- name: Validate the requested NORTH Phase 05/06 GPP fixture action
+  ansible.builtin.assert:
+    that:
+      - north_gpp_action in ['apply', 'validate', 'remove']
+    fail_msg: "Unsupported north_gpp_action: {{ north_gpp_action }}"
+
+- name: Manage the NORTH Phase 05/06 GPP fixture on WINTERFELL
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', role_path + '/files/gpp-fixture.ps1') }}"
+    error_action: stop
+    parameters:
+      Action: "{{ north_gpp_action }}"
+  become: true
+  become_method: runas
+  become_user: "{{ admin_user }}@north.sevenkingdoms.local"
+  vars:
+    ansible_become_password: "{{ lab.domains['north.sevenkingdoms.local'].domain_password }}"
+  no_log: true
+  register: north_gpp_fixture_result
+
+- name: Show the NORTH Phase 05/06 GPP fixture result
+  ansible.builtin.debug:
+    msg: "{{ north_gpp_fixture_result.output | default([]) | join(' | ') }}"

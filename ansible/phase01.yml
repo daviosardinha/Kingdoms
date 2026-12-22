@@ -23,3 +23,22 @@
   gather_facts: false
   roles:
     - role: phase01/iis
+
+# Kept inside this existing install playbook so the immutable 21-play NORTH
+# manifest stays unchanged. The hook is NORTH-only; inherited GOAD profiles
+# skip it. The fixture is consumed later by the shared Phase 05/06 lessons.
+- name: Provision the NORTH Phase 05/06 GPP training fixture on WINTERFELL
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Load canonical NORTH lab data for the install-seeded GPP fixture
+      ansible.builtin.include_vars:
+        file: "../ad/{{ domain_name }}/data/config.json"
+      when: domain_name == 'NORTH'
+
+    - name: Apply the unlinked GPP credential-discovery fixture during NORTH installation
+      ansible.builtin.include_role:
+        name: phase05_06/gpp
+      vars:
+        north_gpp_action: apply
+      when: domain_name == 'NORTH'

@@ -1,0 +1,26 @@
+---
+# Operator-only management for the NORTH Phase 05/06 GPP training fixture.
+# Fresh NORTH installs seed this fixture automatically through phase01.yml.
+# Use this playbook to validate, apply, or remove it on an existing instance.
+- name: Manage the NORTH Phase 05/06 GPP credential-discovery fixture
+  hosts: dc02
+  gather_facts: false
+  vars:
+    north_gpp_action: validate
+    north_gpp_confirm: false
+  tasks:
+    - name: Load canonical NORTH lab data
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../ad/NORTH/data/config.json"
+
+    - name: Require a supported NORTH action and explicit opt-in for changes
+      ansible.builtin.assert:
+        that:
+          - domain_name == 'NORTH'
+          - north_gpp_action in ['validate', 'apply', 'remove']
+          - north_gpp_action == 'validate' or (north_gpp_confirm | bool)
+        fail_msg: "Use north_gpp_action=validate, or apply/remove with north_gpp_confirm=true, on NORTH only."
+
+    - name: Run the NORTH Phase 05/06 GPP fixture role
+      ansible.builtin.include_role:
+        name: phase05_06/gpp
