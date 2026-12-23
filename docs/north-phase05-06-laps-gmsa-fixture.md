@@ -6,8 +6,8 @@
 
 **Status:** Implemented, applied to the live NORTH lab on 2026-12-23, and
 verified through live validate/remove/re-apply, authorized vs unauthorized
-retrieval, and local `lapsadmin` credential validation. The initial schema
-extension was performed in provisioning mode so WS01 could reach schema master
+retrieval, local `lapsadmin` credential validation, and final exercise-mode
+validation. The initial schema extension was performed in provisioning mode so WS01 could reach schema master
 dc01; offline source tests remain separate from the live evidence recorded
 below.
 
@@ -50,8 +50,16 @@ The initial schema extension required WS01→dc01 in provisioning mode because t
 schema master had not yet completed schema/config replication after DC startup;
 forcing Config/Schema replication from dc01 to dc02 cleared stale replication
 state and the native cmdlet converged. After the schema exists, apply/validate/
-remove only need WS01↔dc02 and dc01↔dc02 replication and can run in exercise
-mode; an exercise-mode validate should be recorded after switching the lab back.
+remove only need WS01↔dc02 and dc01↔dc02 replication and run in exercise mode.
+
+Final exercise-mode verification (2026-12-23) recorded `.goad-nomad-mode=exercise`,
+all four Windows management NAT adapters persistent `FALSE` and disconnected,
+the exercise router policy (established/related plus dc02↔dc01 only), and no
+protected host route. `ansible/north-exercise-health-readonly.yml` returned
+`NORTH_EXERCISE_AD_HEALTH=PASS` for WINTERFELL, CASTELBLACK, and WS01, and the
+fixture validate playbook completed `changed=0` with schema/KDS/gMSA/ACL
+`PRESENT`, workstation `PASS`, and LAPS `EncryptedPassword`/`Success` without
+WS01→dc01 access.
 
 This fixture provides two deliberate credential-access abuse targets for
 Phase 05/06 enumeration and the later Domain privilege-escalation module:
