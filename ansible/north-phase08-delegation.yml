@@ -1,0 +1,25 @@
+# Operator-only management for the NORTH Phase 08 delegation training fixture.
+# Fresh NORTH installs seed this fixture automatically through phase01.yml.
+# Use this playbook to validate, apply, or remove it on an existing instance.
+- name: Manage the NORTH Phase 08 delegation fixture
+  hosts: dc02
+  gather_facts: false
+  vars:
+    north_delegation_action: validate
+    north_delegation_confirm: false
+  tasks:
+    - name: Load canonical NORTH lab data
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../ad/NORTH/data/config.json"
+
+    - name: Require a supported NORTH action and explicit opt-in for changes
+      ansible.builtin.assert:
+        that:
+          - domain_name == 'NORTH'
+          - north_delegation_action in ['validate', 'apply', 'remove']
+          - north_delegation_action == 'validate' or (north_delegation_confirm | bool)
+        fail_msg: "Use north_delegation_action=validate, or apply/remove with north_delegation_confirm=true, on NORTH only."
+
+    - name: Run the NORTH Phase 08 delegation fixture role
+      ansible.builtin.include_role:
+        name: phase08/delegation

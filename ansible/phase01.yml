@@ -98,3 +98,23 @@
         north_laps_gmsa_action: apply
         north_laps_gmsa_phase: workstation
       when: domain_name == 'NORTH'
+
+# NORTH-only Phase 08 delegation-training fixture. Kept inside this existing
+# install playbook so the immutable 21-play NORTH manifest stays unchanged.
+# WS01$ gets unconstrained delegation; arya.stark gets a scoped write ACE on
+# WINTERFELL$'s msDS-AllowedToActOnBehalfOfOtherIdentity attribute.
+- name: Provision the NORTH Phase 08 delegation fixture on WINTERFELL
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Load canonical NORTH lab data for the install-seeded delegation fixture
+      ansible.builtin.include_vars:
+        file: "../ad/{{ domain_name }}/data/config.json"
+      when: domain_name == 'NORTH'
+
+    - name: Apply the WS01 unconstrained and WINTERFELL RBCD fixtures during installation
+      ansible.builtin.include_role:
+        name: phase08/delegation
+      vars:
+        north_delegation_action: apply
+      when: domain_name == 'NORTH'

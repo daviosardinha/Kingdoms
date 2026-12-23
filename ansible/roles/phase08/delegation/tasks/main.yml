@@ -1,0 +1,30 @@
+---
+- name: Ensure the NORTH Phase 08 delegation fixture runs on WINTERFELL
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'dc02'
+    fail_msg: The NORTH Phase 08 delegation fixture must run on WINTERFELL (dc02).
+
+- name: Validate the requested NORTH Phase 08 delegation fixture action
+  ansible.builtin.assert:
+    that:
+      - north_delegation_action in ['apply', 'validate', 'remove']
+    fail_msg: "Unsupported north_delegation_action: {{ north_delegation_action }}"
+
+- name: Manage the NORTH Phase 08 delegation fixture on WINTERFELL
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', role_path + '/files/dc02-delegation-fixture.ps1') }}"
+    error_action: stop
+    parameters:
+      Action: "{{ north_delegation_action }}"
+  become: true
+  become_method: runas
+  become_user: "{{ admin_user }}@north.sevenkingdoms.local"
+  vars:
+    ansible_become_password: "{{ lab.domains['north.sevenkingdoms.local'].domain_password }}"
+  no_log: true
+  register: north_delegation_fixture_result
+
+- name: Show the NORTH Phase 08 delegation fixture result
+  ansible.builtin.debug:
+    msg: "{{ north_delegation_fixture_result.output | default([]) | join(' | ') }}"
