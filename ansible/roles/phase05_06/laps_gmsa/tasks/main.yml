@@ -1,0 +1,24 @@
+---
+- name: Validate the requested NORTH Phase 05/06 LAPS/gMSA fixture action
+  ansible.builtin.assert:
+    that:
+      - north_laps_gmsa_action in ['apply', 'validate', 'remove']
+    fail_msg: "Unsupported north_laps_gmsa_action: {{ north_laps_gmsa_action }}"
+
+- name: Validate the requested NORTH Phase 05/06 LAPS/gMSA fixture phase
+  ansible.builtin.assert:
+    that:
+      - north_laps_gmsa_phase in ['schema', 'directory', 'workstation']
+    fail_msg: "Unsupported north_laps_gmsa_phase: {{ north_laps_gmsa_phase }}"
+
+- name: Run the NORTH LAPS schema phase on WS01
+  ansible.builtin.include_tasks: schema.yml
+  when: north_laps_gmsa_phase == 'schema'
+
+- name: Run the NORTH LAPS/gMSA directory phase on WINTERFELL
+  ansible.builtin.include_tasks: directory.yml
+  when: north_laps_gmsa_phase == 'directory'
+
+- name: Run the NORTH LAPS workstation phase on WS01
+  ansible.builtin.include_tasks: workstation.yml
+  when: north_laps_gmsa_phase == 'workstation'

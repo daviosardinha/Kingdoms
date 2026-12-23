@@ -1,0 +1,42 @@
+---
+- name: Ensure the NORTH LAPS/gMSA directory phase runs on WINTERFELL
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'dc02'
+    fail_msg: The NORTH LAPS/gMSA directory phase must run on WINTERFELL (dc02).
+
+- name: Manage the NORTH forest KDS root key on WINTERFELL
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', role_path + '/files/dc02-kds.ps1') }}"
+    error_action: stop
+    parameters:
+      Action: "{{ north_laps_gmsa_action }}"
+  become: true
+  become_method: runas
+  become_user: "{{ admin_user }}@sevenkingdoms.local"
+  vars:
+    ansible_become_password: "{{ lab.domains['sevenkingdoms.local'].domain_password }}"
+  no_log: true
+  register: north_laps_gmsa_kds_result
+
+- name: Show the NORTH KDS root key result
+  ansible.builtin.debug:
+    msg: "{{ north_laps_gmsa_kds_result.output | default([]) | join(' | ') }}"
+
+- name: Manage the NORTH gMSA, WS01 LAPS ACLs, and approved leftover cleanup on WINTERFELL
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', role_path + '/files/dc02-directory.ps1') }}"
+    error_action: stop
+    parameters:
+      Action: "{{ north_laps_gmsa_action }}"
+  become: true
+  become_method: runas
+  become_user: "{{ admin_user }}@north.sevenkingdoms.local"
+  vars:
+    ansible_become_password: "{{ lab.domains['north.sevenkingdoms.local'].domain_password }}"
+  no_log: true
+  register: north_laps_gmsa_directory_result
+
+- name: Show the NORTH LAPS/gMSA directory result
+  ansible.builtin.debug:
+    msg: "{{ north_laps_gmsa_directory_result.output | default([]) | join(' | ') }}"

@@ -1,0 +1,80 @@
+---
+# Operator-only management for the NORTH Phase 05/06 LAPS + gMSA training fixture.
+# Fresh NORTH installs seed this fixture automatically through phase01.yml.
+# Use this playbook to validate, apply, or remove it on an existing instance.
+# Schema availability is retained across remove. If the forest schema is not
+# extended yet, apply requires NORTH provisioning mode for WS01->dc01 access.
+- name: Manage the NORTH Phase 05/06 LAPS schema fixture
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_laps_gmsa_action: validate
+    north_laps_gmsa_confirm: false
+  tasks:
+    - name: Load canonical NORTH lab data
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../ad/NORTH/data/config.json"
+
+    - name: Require a supported NORTH action and explicit opt-in for changes
+      ansible.builtin.assert:
+        that:
+          - domain_name == 'NORTH'
+          - north_laps_gmsa_action in ['validate', 'apply', 'remove']
+          - north_laps_gmsa_action == 'validate' or (north_laps_gmsa_confirm | bool)
+        fail_msg: "Use north_laps_gmsa_action=validate, or apply/remove with north_laps_gmsa_confirm=true, on NORTH only."
+
+    - name: Run the NORTH LAPS schema phase
+      ansible.builtin.include_role:
+        name: phase05_06/laps_gmsa
+      vars:
+        north_laps_gmsa_phase: schema
+
+- name: Manage the NORTH Phase 05/06 LAPS/gMSA directory fixture
+  hosts: dc02
+  gather_facts: false
+  vars:
+    north_laps_gmsa_action: validate
+    north_laps_gmsa_confirm: false
+  tasks:
+    - name: Load canonical NORTH lab data
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../ad/NORTH/data/config.json"
+
+    - name: Require a supported NORTH action and explicit opt-in for changes
+      ansible.builtin.assert:
+        that:
+          - domain_name == 'NORTH'
+          - north_laps_gmsa_action in ['validate', 'apply', 'remove']
+          - north_laps_gmsa_action == 'validate' or (north_laps_gmsa_confirm | bool)
+        fail_msg: "Use north_laps_gmsa_action=validate, or apply/remove with north_laps_gmsa_confirm=true, on NORTH only."
+
+    - name: Run the NORTH LAPS/gMSA directory phase
+      ansible.builtin.include_role:
+        name: phase05_06/laps_gmsa
+      vars:
+        north_laps_gmsa_phase: directory
+
+- name: Manage the NORTH Phase 05/06 LAPS workstation fixture
+  hosts: ws01
+  gather_facts: false
+  vars:
+    north_laps_gmsa_action: validate
+    north_laps_gmsa_confirm: false
+  tasks:
+    - name: Load canonical NORTH lab data
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../ad/NORTH/data/config.json"
+
+    - name: Require a supported NORTH action and explicit opt-in for changes
+      ansible.builtin.assert:
+        that:
+          - domain_name == 'NORTH'
+          - north_laps_gmsa_action in ['validate', 'apply', 'remove']
+          - north_laps_gmsa_action == 'validate' or (north_laps_gmsa_confirm | bool)
+        fail_msg: "Use north_laps_gmsa_action=validate, or apply/remove with north_laps_gmsa_confirm=true, on NORTH only."
+
+    - name: Run the NORTH LAPS workstation phase
+      ansible.builtin.include_role:
+        name: phase05_06/laps_gmsa
+      vars:
+        north_laps_gmsa_phase: workstation

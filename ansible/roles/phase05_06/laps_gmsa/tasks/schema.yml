@@ -1,0 +1,28 @@
+---
+- name: Ensure the NORTH LAPS schema phase runs on WS01
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'ws01'
+    fail_msg: The NORTH LAPS schema phase must run on WS01.
+
+- name: Manage the NORTH LAPS forest schema from WS01
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', role_path + '/files/ws01-schema.ps1') }}"
+    error_action: stop
+    parameters:
+      Action: "{{ north_laps_gmsa_action }}"
+    sensitive_parameters:
+      - name: ForestCredential
+        username: "{{ admin_user }}@sevenkingdoms.local"
+        password: "{{ lab.domains['sevenkingdoms.local'].domain_password }}"
+  become: true
+  become_method: runas
+  become_user: "{{ admin_user }}@north.sevenkingdoms.local"
+  vars:
+    ansible_become_password: "{{ lab.domains['north.sevenkingdoms.local'].domain_password }}"
+  no_log: true
+  register: north_laps_gmsa_schema_result
+
+- name: Show the NORTH LAPS schema result
+  ansible.builtin.debug:
+    msg: "{{ north_laps_gmsa_schema_result.output | default([]) | join(' | ') }}"

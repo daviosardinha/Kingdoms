@@ -42,3 +42,59 @@
       vars:
         north_gpp_action: apply
       when: domain_name == 'NORTH'
+
+# NORTH-only LAPS + gMSA credential-access fixture. Kept inside this existing
+# install playbook so the immutable 21-play NORTH manifest stays unchanged.
+# Phased ordering is required: forest LAPS schema -> KDS/gMSA/ACLs -> WS01
+# LAPS policy and encrypted AD backup. Provisioning mode allows WS01->dc01 for
+# the one-time schema extension.
+- name: Extend the NORTH LAPS forest schema from WS01 during installation
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Load canonical NORTH lab data for the install-seeded LAPS schema fixture
+      ansible.builtin.include_vars:
+        file: "../ad/{{ domain_name }}/data/config.json"
+      when: domain_name == 'NORTH'
+
+    - name: Apply the NORTH LAPS forest schema during installation
+      ansible.builtin.include_role:
+        name: phase05_06/laps_gmsa
+      vars:
+        north_laps_gmsa_action: apply
+        north_laps_gmsa_phase: schema
+      when: domain_name == 'NORTH'
+
+- name: Provision the NORTH Phase 05/06 LAPS/gMSA directory fixture on WINTERFELL
+  hosts: dc02
+  gather_facts: false
+  tasks:
+    - name: Load canonical NORTH lab data for the install-seeded LAPS/gMSA directory fixture
+      ansible.builtin.include_vars:
+        file: "../ad/{{ domain_name }}/data/config.json"
+      when: domain_name == 'NORTH'
+
+    - name: Apply the KDS root key, gMSA, and WS01 LAPS ACL fixture during installation
+      ansible.builtin.include_role:
+        name: phase05_06/laps_gmsa
+      vars:
+        north_laps_gmsa_action: apply
+        north_laps_gmsa_phase: directory
+      when: domain_name == 'NORTH'
+
+- name: Provision the NORTH Phase 05/06 Windows LAPS workstation fixture on WS01
+  hosts: ws01
+  gather_facts: false
+  tasks:
+    - name: Load canonical NORTH lab data for the install-seeded LAPS workstation fixture
+      ansible.builtin.include_vars:
+        file: "../ad/{{ domain_name }}/data/config.json"
+      when: domain_name == 'NORTH'
+
+    - name: Apply the Windows LAPS local-account policy and encrypted AD backup during installation
+      ansible.builtin.include_role:
+        name: phase05_06/laps_gmsa
+      vars:
+        north_laps_gmsa_action: apply
+        north_laps_gmsa_phase: workstation
+      when: domain_name == 'NORTH'

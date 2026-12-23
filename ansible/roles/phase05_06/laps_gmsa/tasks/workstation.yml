@@ -1,0 +1,28 @@
+---
+- name: Ensure the NORTH LAPS workstation phase runs on WS01
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'ws01'
+    fail_msg: The NORTH LAPS workstation phase must run on WS01.
+
+- name: Manage the NORTH Windows LAPS workstation fixture on WS01
+  ansible.windows.win_powershell:
+    script: "{{ lookup('file', role_path + '/files/ws01-workstation.ps1') }}"
+    error_action: stop
+    parameters:
+      Action: "{{ north_laps_gmsa_action }}"
+    sensitive_parameters:
+      - name: ReaderCredential
+        username: "NORTH\\samwell.tarly"
+        password: "{{ lab.domains['north.sevenkingdoms.local'].users['samwell.tarly'].password }}"
+  become: true
+  become_method: runas
+  become_user: "{{ admin_user }}@north.sevenkingdoms.local"
+  vars:
+    ansible_become_password: "{{ lab.domains['north.sevenkingdoms.local'].domain_password }}"
+  no_log: true
+  register: north_laps_gmsa_workstation_result
+
+- name: Show the NORTH LAPS workstation result
+  ansible.builtin.debug:
+    msg: "{{ north_laps_gmsa_workstation_result.output | default([]) | join(' | ') }}"
